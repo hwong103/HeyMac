@@ -41,7 +41,7 @@ public final class HeyMacRuntime: @unchecked Sendable {
 
         embedder = try FaceEmbedder()
         classifier = try AntiSpoofClassifier()
-        camera = CameraCapture()
+        camera = CameraCapture(settings: EngineSettings())
     }
 
     public func pipeline(interactive: Bool, strictness: MatchStrictness) -> VerificationPipeline {

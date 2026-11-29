@@ -2,6 +2,20 @@ import AVFoundation
 import CoreImage
 import Foundation
 
+public struct CameraChoice: Equatable {
+    public let uniqueID: String
+    public let isExternal: Bool
+}
+
+public enum CameraSelection {
+    /// Resolve a saved preference first, then prefer an external camera when the internal one is unavailable.
+    public static func choose(_ cameras: [CameraChoice], preferredID: String?, clamshell: Bool) -> CameraChoice? {
+        if let preferredID, let preferred = cameras.first(where: { $0.uniqueID == preferredID }) { return preferred }
+        if clamshell, let external = cameras.first(where: \.isExternal) { return external }
+        return cameras.first
+    }
+}
+
 public protocol FrameSource: AnyObject {
     func start() throws
     func stop()
@@ -26,6 +40,7 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     private let sessionLock = NSLock()
     private let frameLock = NSLock()
     private let warmup: TimeInterval
+    private let settings: EngineSettings
     private let minFrameInterval: TimeInterval = 0.1
     private var configured = false
     private var startedAt = Date.distantFuture
@@ -33,15 +48,52 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     private var latest: (image: CGImage, sequence: Int)?
     private var sequence = 0
 
-    public init(warmup: TimeInterval = 0.4) {
+    public init(warmup: TimeInterval = 0.4, settings: EngineSettings = EngineSettings()) {
         self.warmup = warmup
+        self.settings = settings
     }
 
     public func start() throws {
         sessionLock.lock()
         defer { sessionLock.unlock() }
-        if !configured {
-            guard let device = AVCaptureDevice.default(for: .video) else { throw CameraCaptureError.noCameraDevice }
+        if !configured || session.inputs.isEmpty {
+            // Re-enumerate on every start: AVFoundation device objects can become stale after dock wake.
+            if configured {
+                session.beginConfiguration()
+                session.inputs.forEach(session.removeInput)
+                session.commitConfiguration()
+                configured = false
+            }
+            let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .builtInWideAngleCamera], mediaType: .video, position: .unspecified)
+            let choices = discovery.devices.map { CameraChoice(uniqueID: $0.uniqueID, isExternal: $0.deviceType == .external) }
+            let clamshell = discovery.devices.allSatisfy { $0.deviceType == .external }
+            guard let choice = CameraSelection.choose(choices, preferredID: settings.preferredCameraUniqueID, clamshell: clamshell),
+                  let device = discovery.devices.first(where: { $0.uniqueID == choice.uniqueID }) else {
+                // Give dock-attached cameras a bounded window to re-enumerate after wake.
+                let deadline = Date().addingTimeInterval(3)
+                var found: AVCaptureDevice?
+                while Date() < deadline && found == nil {
+                    Thread.sleep(forTimeInterval: 0.15)
+                    found = AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .builtInWideAngleCamera], mediaType: .video, position: .unspecified).devices.first
+                }
+                guard let device = found else { throw CameraCaptureError.noCameraDevice }
+                try configure(device)
+                configured = true
+                frameLock.withLock { latest = nil; startedAt = Date() }
+                if !session.isRunning { session.startRunning() }
+                return
+            }
+            try configure(device)
+            configured = true
+        }
+        frameLock.withLock {
+            latest = nil
+            startedAt = Date()
+        }
+        if !session.isRunning { session.startRunning() }
+    }
+
+    private func configure(_ device: AVCaptureDevice) throws {
             guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
                 throw CameraCaptureError.inputCreationFailed
             }
@@ -53,13 +105,11 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
             output.setSampleBufferDelegate(self, queue: queue)
             if session.canAddOutput(output) { session.addOutput(output) }
             session.commitConfiguration()
-            configured = true
-        }
-        frameLock.withLock {
-            latest = nil
-            startedAt = Date()
-        }
-        if !session.isRunning { session.startRunning() }
+    }
+
+    public static var availableCameras: [(id: String, name: String, external: Bool)] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .builtInWideAngleCamera], mediaType: .video, position: .unspecified)
+            .devices.map { ($0.uniqueID, $0.localizedName, $0.deviceType == .external) }
     }
 
     public func stop() {

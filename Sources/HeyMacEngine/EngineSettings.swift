@@ -30,7 +30,8 @@ public final class EngineSettings: @unchecked Sendable {
         static let lockScreenNeedsPassword = "lockScreenNeedsPassword"
         static let strictness = "matchStrictness"
         static let launchAtLogin = "launchAtLogin"
-        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenNeedsPassword, strictness, launchAtLogin]
+        static let preferredCameraUniqueID = "preferredCameraUniqueID"
+        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenNeedsPassword, strictness, launchAtLogin, preferredCameraUniqueID]
     }
 
     private let defaults: UserDefaults
@@ -74,6 +75,12 @@ public final class EngineSettings: @unchecked Sendable {
     public var launchAtLogin: Bool {
         get { defaults.object(forKey: Key.launchAtLogin) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Key.launchAtLogin) }
+    }
+
+    /// Empty means automatic selection (external cameras are preferred when the built-in camera is unavailable).
+    public var preferredCameraUniqueID: String? {
+        get { defaults.string(forKey: Key.preferredCameraUniqueID) }
+        set { if let newValue { defaults.set(newValue, forKey: Key.preferredCameraUniqueID) } else { defaults.removeObject(forKey: Key.preferredCameraUniqueID) } }
     }
 
     public func resetAll() {

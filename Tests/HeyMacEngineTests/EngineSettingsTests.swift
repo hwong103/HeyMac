@@ -24,6 +24,14 @@ import Foundation
     #expect(MatchStrictness.normal.threshold < MatchStrictness.strict.threshold)
 }
 
+@Test func cameraSelectionUsesPreferenceThenExternalFallback() {
+    let internalCamera = CameraChoice(uniqueID: "internal", isExternal: false)
+    let externalCamera = CameraChoice(uniqueID: "usb", isExternal: true)
+    #expect(CameraSelection.choose([internalCamera, externalCamera], preferredID: nil, clamshell: true) == externalCamera)
+    #expect(CameraSelection.choose([internalCamera], preferredID: "usb", clamshell: true) == internalCamera)
+    #expect(CameraSelection.choose([internalCamera, externalCamera], preferredID: "usb", clamshell: false) == externalCamera)
+}
+
 @Test func lockScreenNeedsPermissionAndAGoodPassword() {
     let settings = makeTestSettings { $0.lockScreenEnabled = true }
     #expect(VerificationGate.lockScreen(settings, accessibilityTrusted: true) == .allow)
