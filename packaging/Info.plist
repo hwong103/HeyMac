@@ -25,9 +25,9 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://github.com/iharshitmaurya/HeyMac/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/hwong103/HeyMac/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>0w5Lm33NoVePIpJVgH8Wl3nX+kniFhj7Gv4Robk7+o0=</string>
+	<string>u0W7QTDol0uk07v75+xF1+PmwEKjUOVpk3VsFyqHRsc=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
