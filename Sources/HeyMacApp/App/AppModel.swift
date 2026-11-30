@@ -27,6 +27,8 @@ final class AppModel {
     private(set) var paused = false
     private(set) var lockScreenNeedsPassword = false
     private(set) var strictness: MatchStrictness = .normal
+    private(set) var lockScreenGracePeriod: LockScreenGracePeriod = .tenSeconds
+    private(set) var preferredCameraUniqueID: String?
     private(set) var launchAtLogin = true
     private(set) var animationStyle = UnlockAnimationStyle.saved
     private(set) var animationEnabled = UnlockAnimationStyle.enabled
@@ -144,6 +146,8 @@ final class AppModel {
         paused = settings.paused
         lockScreenNeedsPassword = settings.lockScreenNeedsPassword
         strictness = settings.strictness
+        lockScreenGracePeriod = settings.lockScreenGracePeriod
+        preferredCameraUniqueID = settings.preferredCameraUniqueID
         launchAtLogin = settings.launchAtLogin
         appLockEnabled = AppLockController.shared.store.enabled
         appLockApps = AppLockController.shared.store.apps
@@ -279,6 +283,16 @@ final class AppModel {
         settings.strictness = value
         reloadSettings()
         restartEngine()
+    }
+
+    func setLockScreenGracePeriod(_ value: LockScreenGracePeriod) {
+        settings.lockScreenGracePeriod = value
+        reloadSettings()
+    }
+
+    func setPreferredCamera(_ id: String?) {
+        settings.preferredCameraUniqueID = id
+        reloadSettings()
     }
 
     // MARK: - App Lock

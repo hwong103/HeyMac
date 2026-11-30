@@ -1,0 +1,73 @@
+name: Upstream drift
+
+on:
+  schedule:
+    - cron: "23 17 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-drift
+  cancel-in-progress: false
+
+jobs:
+  compare-main:
+    name: Compare fork main with upstream main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare histories and report drift
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          repo_dir="$(mktemp -d)"
+          trap 'rm -rf "$repo_dir"' EXIT
+          git -C "$repo_dir" init --quiet
+          git -C "$repo_dir" remote add fork "${SERVER_URL}/${REPOSITORY}.git"
+          git -C "$repo_dir" remote add upstream "${SERVER_URL}/iharshitmaurya/HeyMac.git"
+          git -C "$repo_dir" fetch --quiet --no-tags fork main:refs/remotes/fork/main
+          git -C "$repo_dir" fetch --quiet --no-tags upstream main:refs/remotes/upstream/main
+
+          fork_main="$(git -C "$repo_dir" rev-parse refs/remotes/fork/main)"
+          upstream_main="$(git -C "$repo_dir" rev-parse refs/remotes/upstream/main)"
+          read -r fork_ahead upstream_ahead < <(
+            git -C "$repo_dir" rev-list --left-right --count "$fork_main...$upstream_main"
+          )
+
+          compare_url="${SERVER_URL}/${REPOSITORY}/compare/main...iharshitmaurya:main"
+
+          {
+            echo "## Upstream drift check"
+            echo
+            echo "- Fork \`main\`: \`$fork_main\`"
+            echo "- Upstream \`main\`: \`$upstream_main\`"
+            echo "- Fork-only commits: **$fork_ahead**"
+            echo "- Upstream-only commits: **$upstream_ahead**"
+            echo "- [Compare branches]($compare_url)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if (( upstream_ahead > 0 )); then
+            commits="$(git -C "$repo_dir" log --oneline --no-merges "$fork_main..$upstream_main" | sed -n '1,30p')"
+            {
+              echo
+              echo "### Upstream-only commits"
+              echo
+              echo '```text'
+              echo "$commits"
+              echo '```'
+              echo
+              echo "Review and decide whether to merge or cherry-pick: [compare branches]($compare_url). This check never applies changes automatically."
+              echo
+              echo "Check run: $RUN_URL"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Upstream drift::upstream main is $upstream_ahead commit(s) ahead of fork main"
+            exit 1
+          else
+            echo "Fork main is up to date with upstream main." >> "$GITHUB_STEP_SUMMARY"
+          fi

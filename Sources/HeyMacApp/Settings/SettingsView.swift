@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Observation
 import SwiftUI
 import HeyMacEngine
@@ -335,6 +336,22 @@ private struct LockScreenPane: View {
             }
         }
 
+        PaneSection(header: "Face unlock delay", footnote: "Wait after your Mac locks before face scanning starts. The camera stays off during this delay.") {
+            SettingsCard {
+                FormRow(title: "Wait after locking", caption: "Gives you time to walk away before Hey Mac looks for your face.") {
+                    Picker("Wait after locking", selection: Binding(
+                        get: { model.lockScreenGracePeriod },
+                        set: { model.setLockScreenGracePeriod($0) }
+                    )) {
+                        ForEach(LockScreenGracePeriod.allCases, id: \.self) { period in
+                            Text(period.title).tag(period)
+                        }
+                    }
+                    .fixedSize()
+                }
+            }
+        }
+
         PaneSection(header: "Lock Screen requirements") {
             SettingsCard {
                 FormRow(title: "Face setup", caption: model.setupComplete
@@ -485,6 +502,20 @@ private struct FacePane: View {
         PaneTitle("Your Face", subtitle: "Use the same face setup for Lock Screen and App Lock.")
 
         statusCard
+
+        PaneSection(header: "Camera") {
+            SettingsCard {
+                Picker("Camera", selection: Binding(get: { model.preferredCameraUniqueID ?? "" }, set: { model.setPreferredCamera($0.isEmpty ? nil : $0) })) {
+                    Text("Automatic (Prefer External in Clamshell)").tag("")
+                    ForEach(CameraCapture.availableCameras, id: \.id) { camera in
+                        Text("\(camera.name) · Connected").tag(camera.id)
+                    }
+                }
+                .padding(Spacing.lg)
+                CaptionText("Disconnected cameras are rechecked when a scan starts. Connect a camera to select it.")
+                    .padding(.horizontal, Spacing.lg).padding(.bottom, Spacing.md)
+            }
+        }
 
         PaneSection(header: "Face recognition") {
             SettingsCard {

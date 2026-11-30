@@ -3,7 +3,11 @@
 # survive app updates), otherwise ad-hoc with an identifier-only designated
 # requirement (weaker; macOS may still reset grants on update).
 
-SIGNING_IDENTITY_NAME="FaceUnlock Local Signing"
+SIGNING_IDENTITY_NAME="${SIGN_IDENTITY:-}"
+if [ -z "$SIGNING_IDENTITY_NAME" ]; then
+    SIGNING_IDENTITY_NAME="$(security find-identity -v -p codesigning 2>/dev/null | sed -nE 's/.*"(Apple Development[^\"]*|HeyMac Dev[^\"]*)".*/\1/p' | head -1)"
+fi
+[ -n "$SIGNING_IDENTITY_NAME" ] || SIGNING_IDENTITY_NAME="FaceUnlock Local Signing"
 
 signing_identity_available() {
     security find-identity -v -p codesigning 2>/dev/null | grep -qF "\"$SIGNING_IDENTITY_NAME\""

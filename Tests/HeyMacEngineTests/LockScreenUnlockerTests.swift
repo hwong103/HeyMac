@@ -109,6 +109,40 @@ private struct ThrowingTypist: PasswordTyping {
     func typeAndReturn(_ text: String) throws { throw Failure() }
 }
 
+@Test func lockGracePeriodDelaysOnlyTheFirstScanInEachLockEpisode() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    var sleepAtScan: [TimeInterval] = []
+    matcher.onRun = { sleepAtScan.append(system.slept.reduce(0, +)) }
+    let settings = makeTestSettings { $0.lockScreenEnabled = true }
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: FakeTypist(system: system, unlocks: true), settings: settings, recorder: EventRecorder())
+
+    #expect(unlocker.tick() == .noMatch)
+    #expect(unlocker.tick() == .noMatch)
+    #expect(sleepAtScan.count == 2)
+    #expect(sleepAtScan[0] >= LockScreenGracePeriod.tenSeconds.seconds)
+    #expect(sleepAtScan[1] - sleepAtScan[0] < LockScreenGracePeriod.tenSeconds.seconds)
+
+    system.locked = false
+    #expect(unlocker.tick() == .notLocked)
+    system.locked = true
+    #expect(unlocker.tick() == .noMatch)
+    #expect(sleepAtScan[2] - sleepAtScan[1] >= LockScreenGracePeriod.tenSeconds.seconds)
+}
+
+@Test func unlockingDuringGracePeriodDoesNotStartCameraScan() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    let settings = makeTestSettings { $0.lockScreenEnabled = true }
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: FakeTypist(system: system, unlocks: true), settings: settings, recorder: EventRecorder())
+    system.onSleep = { _ in
+        if system.slept.reduce(0, +) >= 1 { system.locked = false }
+    }
+
+    #expect(unlocker.tick() == .notLocked)
+    #expect(matcher.callCount == 0)
+}
+
 @Test func aScanWithNoFaceClosesQuietly() {
     let system = FakeSystem()
     let matcher = FakeMatcher()

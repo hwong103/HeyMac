@@ -6,10 +6,12 @@ import Foundation
     let settings = makeTestSettings()
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
+    #expect(settings.lockScreenGracePeriod == .tenSeconds)
 
     settings.lockScreenEnabled = true
     settings.strictness = .strict
     settings.launchAtLogin = false
+    settings.lockScreenGracePeriod = .off
     #expect(settings.strictness.threshold == 0.6)
 
     settings.resetAll()
@@ -17,11 +19,20 @@ import Foundation
     #expect(settings.lockScreenEnabled == false)
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
+    #expect(settings.lockScreenGracePeriod == .tenSeconds)
 }
 
 @Test func strictnessThresholdsAreOrdered() {
     #expect(MatchStrictness.relaxed.threshold < MatchStrictness.normal.threshold)
     #expect(MatchStrictness.normal.threshold < MatchStrictness.strict.threshold)
+}
+
+@Test func cameraSelectionUsesPreferenceThenExternalFallback() {
+    let internalCamera = CameraChoice(uniqueID: "internal", isExternal: false)
+    let externalCamera = CameraChoice(uniqueID: "usb", isExternal: true)
+    #expect(CameraSelection.choose([internalCamera, externalCamera], preferredID: nil, clamshell: true) == externalCamera)
+    #expect(CameraSelection.choose([internalCamera], preferredID: "usb", clamshell: true) == internalCamera)
+    #expect(CameraSelection.choose([internalCamera, externalCamera], preferredID: "usb", clamshell: false) == externalCamera)
 }
 
 @Test func lockScreenNeedsPermissionAndAGoodPassword() {
