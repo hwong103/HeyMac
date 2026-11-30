@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  issues: write
+  contents: read
 
 concurrency:
   group: upstream-drift
@@ -19,7 +19,6 @@ jobs:
     steps:
       - name: Compare histories and report drift
         env:
-          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           SERVER_URL: ${{ github.server_url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -42,14 +41,12 @@ jobs:
           )
 
           compare_url="${SERVER_URL}/${REPOSITORY}/compare/main...iharshitmaurya:main"
-          issue_title="Upstream drift: main"
-          issue_number="$(gh issue list --repo "$REPOSITORY" --state open --search "$issue_title in:title" --json number,title --jq "[.[] | select(.title == \"$issue_title\") | .number][0] // empty")"
 
           {
             echo "## Upstream drift check"
             echo
-            echo "- Fork `main`: `$fork_main`"
-            echo "- Upstream `main`: `$upstream_main`"
+            echo "- Fork \`main\`: \`$fork_main\`"
+            echo "- Upstream \`main\`: \`$upstream_main\`"
             echo "- Fork-only commits: **$fork_ahead**"
             echo "- Upstream-only commits: **$upstream_ahead**"
             echo "- [Compare branches]($compare_url)"
@@ -57,30 +54,20 @@ jobs:
 
           if (( upstream_ahead > 0 )); then
             commits="$(git -C "$repo_dir" log --oneline --no-merges "$fork_main..$upstream_main" | sed -n '1,30p')"
-            body=$(cat <<EOF
-          Upstream `iharshitmaurya/HeyMac:main` has **$upstream_ahead** commit(s) that are not in this fork's `main`.
-
-          [Compare the branches]($compare_url). Review the upstream changes, then decide whether to merge or cherry-pick them onto the fork's main branch. This check never applies changes automatically.
-
-          Upstream-only commits:
-
-          ```text
-          $commits
-          ```
-
-          Last checked: $RUN_URL
-          EOF
-          )
-            if [[ -n "$issue_number" ]]; then
-              gh issue edit "$issue_number" --repo "$REPOSITORY" --body "$body"
-              echo "Updated drift issue #$issue_number." >> "$GITHUB_STEP_SUMMARY"
-            else
-              created_url="$(gh issue create --repo "$REPOSITORY" --title "$issue_title" --body "$body")"
-              echo "Opened [upstream drift issue]($created_url)." >> "$GITHUB_STEP_SUMMARY"
-            fi
-          elif [[ -n "$issue_number" ]]; then
-            gh issue close "$issue_number" --repo "$REPOSITORY" --comment "Fork main now includes upstream main. Verified by $RUN_URL."
-            echo "Closed resolved drift issue #$issue_number." >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo
+              echo "### Upstream-only commits"
+              echo
+              echo '```text'
+              echo "$commits"
+              echo '```'
+              echo
+              echo "Review and decide whether to merge or cherry-pick: [compare branches]($compare_url). This check never applies changes automatically."
+              echo
+              echo "Check run: $RUN_URL"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Upstream drift::upstream main is $upstream_ahead commit(s) ahead of fork main"
+            exit 1
           else
             echo "Fork main is up to date with upstream main." >> "$GITHUB_STEP_SUMMARY"
           fi
