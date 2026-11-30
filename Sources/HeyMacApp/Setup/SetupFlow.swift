@@ -98,7 +98,7 @@ final class SetupFlow {
         model.refreshSystemState()
     }
     func requestCamera() {
-        AVCaptureDevice.requestAccess(for: .video) { granted in
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
             DispatchQueue.main.async { [weak self] in
                 guard let self, !closed else { return }
                 refreshCameraStatus()

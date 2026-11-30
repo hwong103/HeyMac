@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+private final class NotificationObserverToken: @unchecked Sendable {
+    var value: NSObjectProtocol?
+}
+
 /// Plain AppKit windows for the wizard and settings. A menu-bar-only app (LSUIElement)
 /// has no reliable way to open SwiftUI `Window` scenes from outside a view, and this also
 /// lets the app open the wizard by itself on first launch.
@@ -34,12 +38,15 @@ final class WindowPresenter {
         window.center()
         if let autosaveName { window.setFrameAutosaveName(autosaveName) } // restores a saved frame over the centered default
         windows[id] = window
-        var observer: NSObjectProtocol?
-        observer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window] _ in
+        let observer = NotificationObserverToken()
+        observer.value = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self, weak window, observer] _ in
             MainActor.assumeIsolated {
                 if let window, self?.windows[id] === window { self?.windows[id] = nil }
                 onClose?()
-                if let observer { NotificationCenter.default.removeObserver(observer) }
+                if let token = observer.value {
+                    NotificationCenter.default.removeObserver(token)
+                    observer.value = nil
+                }
             }
         }
         window.makeKeyAndOrderFront(nil)

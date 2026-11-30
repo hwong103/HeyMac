@@ -6,10 +6,12 @@ import Foundation
     let settings = makeTestSettings()
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
+    #expect(settings.lockScreenGracePeriod == .tenSeconds)
 
     settings.lockScreenEnabled = true
     settings.strictness = .strict
     settings.launchAtLogin = false
+    settings.lockScreenGracePeriod = .off
     #expect(settings.strictness.threshold == 0.6)
 
     settings.resetAll()
@@ -17,6 +19,7 @@ import Foundation
     #expect(settings.lockScreenEnabled == false)
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
+    #expect(settings.lockScreenGracePeriod == .tenSeconds)
 }
 
 @Test func strictnessThresholdsAreOrdered() {

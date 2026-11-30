@@ -20,6 +20,24 @@ public enum MatchStrictness: String, CaseIterable, Sendable {
     }
 }
 
+public enum LockScreenGracePeriod: Int, CaseIterable, Sendable {
+    case off = 0
+    case fiveSeconds = 5
+    case tenSeconds = 10
+    case fifteenSeconds = 15
+
+    public var seconds: TimeInterval { TimeInterval(rawValue) }
+
+    public var title: String {
+        switch self {
+        case .off: "Off"
+        case .fiveSeconds: "5 seconds"
+        case .tenSeconds: "10 seconds"
+        case .fifteenSeconds: "15 seconds"
+        }
+    }
+}
+
 /// Non-secret preferences. Secrets (enrollment, login password) stay in SecureStore.
 public final class EngineSettings: @unchecked Sendable {
     private enum Key {
@@ -31,7 +49,8 @@ public final class EngineSettings: @unchecked Sendable {
         static let strictness = "matchStrictness"
         static let launchAtLogin = "launchAtLogin"
         static let preferredCameraUniqueID = "preferredCameraUniqueID"
-        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenNeedsPassword, strictness, launchAtLogin, preferredCameraUniqueID]
+        static let lockScreenGracePeriod = "lockScreenGracePeriod"
+        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenNeedsPassword, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
     }
 
     private let defaults: UserDefaults
@@ -65,6 +84,13 @@ public final class EngineSettings: @unchecked Sendable {
     public var lockScreenNeedsPassword: Bool {
         get { defaults.bool(forKey: Key.lockScreenNeedsPassword) }
         set { defaults.set(newValue, forKey: Key.lockScreenNeedsPassword) }
+    }
+
+    /// Time to wait after a lock is detected before starting a face scan. Older installs
+    /// get the 10 second default; users can choose a shorter delay or turn it off.
+    public var lockScreenGracePeriod: LockScreenGracePeriod {
+        get { LockScreenGracePeriod(rawValue: defaults.object(forKey: Key.lockScreenGracePeriod) as? Int ?? 10) ?? .tenSeconds }
+        set { defaults.set(newValue.rawValue, forKey: Key.lockScreenGracePeriod) }
     }
 
     public var strictness: MatchStrictness {

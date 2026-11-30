@@ -81,6 +81,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
     private var stopRequested = false
     private var attemptedThisEpisode = false
     private var scansThisEpisode = 0
+    private var gracePeriodElapsedThisEpisode = false
     private var lastReportedProblem: String?
 
     public init(
@@ -123,6 +124,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
             stateLock.withLock {
                 attemptedThisEpisode = false
                 scansThisEpisode = 0
+                gracePeriodElapsedThisEpisode = false
                 lastReportedProblem = nil
             }
             return .notLocked
@@ -137,6 +139,21 @@ public final class LockScreenUnlocker: @unchecked Sendable {
             return reason == VerificationGate.accessibilityMissing ? report(reason) : .blocked(reason)
         }
         guard environment.displayIsAwake() else { return .displayAsleep }
+
+        if !stateLock.withLock({ gracePeriodElapsedThisEpisode }) {
+            let gracePeriod = settings.lockScreenGracePeriod.seconds
+            if gracePeriod > 0, !waitForGracePeriod(gracePeriod) {
+                if environment.isLocked() != true { return .notLocked }
+                if !environment.displayIsAwake() { return .displayAsleep }
+                return .blocked(settings.paused ? "paused" : "stopped")
+            }
+            stateLock.withLock { gracePeriodElapsedThisEpisode = true }
+        }
+        guard shouldKeepScanning else {
+            if environment.isLocked() != true { return .notLocked }
+            if !environment.displayIsAwake() { return .displayAsleep }
+            return .blocked(settings.paused ? "paused" : "stopped")
+        }
 
         let password: String
         do {
@@ -206,6 +223,16 @@ public final class LockScreenUnlocker: @unchecked Sendable {
             environment.sleep(0.25)
             waited += 0.25
         }
+    }
+
+    private func waitForGracePeriod(_ duration: TimeInterval) -> Bool {
+        var waited: TimeInterval = 0
+        while waited < duration, shouldKeepScanning {
+            let interval = min(Self.pollInterval, duration - waited)
+            environment.sleep(interval)
+            waited += interval
+        }
+        return waited >= duration && shouldKeepScanning
     }
 
     private func report(_ problem: String) -> LockScreenTick {
