@@ -83,6 +83,35 @@ private func makeUnlocker(
     #expect(secondTypist.typed.isEmpty)
 }
 
+@Test func unlockAndRelockDuringDisplayWakeClaimsOnlyAtSubmission() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+    }
+    let typist = FakeTypist(system: system, unlocks: false)
+    let first = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+    let replacement = makeUnlocker(
+        system: system, matcher: FakeMatcher(), typist: FakeTypist(system: system, unlocks: false),
+        settings: settings, recorder: EventRecorder()
+    )
+
+    system.onWakeDisplay = {
+        // Model macOS briefly confirming an unlock while the display wakes, then
+        // relocking before the original scan reaches its final pre-typing check.
+        system.locked = false
+        #expect(replacement.tick() == .notLocked)
+        system.locked = true
+    }
+
+    #expect(first.tick() == .passwordRejected)
+    #expect(typist.typed == ["hunter2"])
+    #expect(settings.lockScreenPasswordAttemptedThisEpisode)
+    #expect(replacement.tick() == .alreadyAttempted)
+}
+
 @Test func confirmedUnlockClearsAttemptBeforeTheNextLockWithoutAnIdlePoll() {
     let system = FakeSystem()
     let matcher = FakeMatcher()

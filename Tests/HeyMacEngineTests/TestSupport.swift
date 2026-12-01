@@ -51,6 +51,7 @@ final class FakeSystem {
     var password = "hunter2"
     var passwordError: Error?
     var onSleep: ((TimeInterval) -> Void)?
+    var onWakeDisplay: (() -> Void)?
     private(set) var slept: [TimeInterval] = []
 
     func environment() -> LockScreenEnvironment {
@@ -62,7 +63,7 @@ final class FakeSystem {
                 if let error = self.passwordError { throw error }
                 return self.password
             },
-            wakeDisplay: {},
+            wakeDisplay: { self.onWakeDisplay?() },
             sleep: {
                 self.slept.append($0)
                 self.onSleep?($0)

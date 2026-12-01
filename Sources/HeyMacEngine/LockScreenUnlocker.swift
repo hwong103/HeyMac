@@ -189,22 +189,22 @@ public final class LockScreenUnlocker: @unchecked Sendable {
             if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() { return .notLocked }
             return .blocked(settings.paused ? "paused" : "stopped")
         }
-        guard settings.claimLockScreenPasswordAttempt() else {
-            onEvent(.lockScreenScanEnded)
-            return .alreadyAttempted
-        }
-        guard shouldKeepScanning else {
-            onEvent(.lockScreenScanEnded)
-            if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() { return .notLocked }
-            return .blocked(settings.paused ? "paused" : "stopped")
-        }
         let watcher = ScreensaverWatcher(
             lockChecker: ClosureLockChecker(check: environment.isLocked), typist: typist, wakeDisplay: environment.wakeDisplay
         )
         do {
-            try watcher.attemptUnlock(password: password)
+            try watcher.attemptUnlock(password: password) { [self] password in
+                guard self.shouldKeepScanning else { return false }
+                return try self.settings.withLockScreenPasswordAttempt(isLocked: self.environment.isLocked) {
+                    try self.typist.typeAndReturn(password)
+                } != nil
+            }
         } catch {
             onEvent(.lockScreenScanEnded)
+            if case ScreensaverWatcherError.passwordAttemptAlreadyClaimed = error { return .alreadyAttempted }
+            if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() { return .notLocked }
+            if !environment.displayIsAwake() { return .displayAsleep }
+            if !shouldKeepScanning { return .blocked(settings.paused ? "paused" : "stopped") }
             return .typingFailed("\(error)")
         }
 

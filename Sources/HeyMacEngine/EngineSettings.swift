@@ -99,6 +99,16 @@ public final class EngineSettings: @unchecked Sendable {
         }
     }
 
+    /// Serializes the final lock check, latch claim, and password injection against
+    /// confirmed-unlock resets from another engine instance.
+    public func withLockScreenPasswordAttempt<T>(isLocked: () -> Bool?, submit: () throws -> T) throws -> T? {
+        try Self.lockScreenAttemptStateLock.withLock {
+            guard isLocked() == true, !defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) else { return nil }
+            defaults.set(true, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
+            return try submit()
+        }
+    }
+
     public func clearLockScreenPasswordAttemptAfterUnlock(isLocked: () -> Bool?) -> Bool {
         Self.lockScreenAttemptStateLock.withLock {
             guard isLocked() == false else { return false }

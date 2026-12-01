@@ -11,6 +11,7 @@ public protocol PasswordTyping {
 public enum ScreensaverWatcherError: Error, Equatable {
     case lockStateChangedBeforeTyping
     case lockStateUnknown
+    case passwordAttemptAlreadyClaimed
 }
 
 public final class ScreensaverWatcher {
@@ -28,7 +29,7 @@ public final class ScreensaverWatcher {
     /// This method's sole responsibility is the safety-critical re-check: the screen
     /// must be confirmed locked immediately before typing, both before and after
     /// waking the display, since the lock state can change at any point.
-    public func attemptUnlock(password: String) throws {
+    public func attemptUnlock(password: String, submit: ((String) throws -> Bool)? = nil) throws {
         switch lockChecker.isLocked() {
         case .some(true):
             break
@@ -49,6 +50,10 @@ public final class ScreensaverWatcher {
             throw ScreensaverWatcherError.lockStateUnknown
         }
 
-        try typist.typeAndReturn(password)
+        if let submit {
+            guard try submit(password) else { throw ScreensaverWatcherError.passwordAttemptAlreadyClaimed }
+        } else {
+            try typist.typeAndReturn(password)
+        }
     }
 }
