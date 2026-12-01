@@ -101,6 +101,36 @@ private func makeUnlocker(
     #expect(typist.typed.count == 2)
 }
 
+@Test func replacementObservingUnlockClearsLatchBeforeAnImmediateRelock() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let typist = FakeTypist(system: system, unlocks: true)
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+    }
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+    var replacement: LockScreenUnlocker?
+
+    system.onSleep = { _ in
+        guard system.locked == false, replacement == nil else { return }
+        replacement = makeUnlocker(
+            system: system, matcher: FakeMatcher(), typist: FakeTypist(system: system, unlocks: false),
+            settings: settings, recorder: EventRecorder()
+        )
+        #expect(replacement?.tick() == .notLocked)
+        system.locked = true
+    }
+
+    // The replacement observes the brief confirmed unlock before the prior engine polls,
+    // clears that lock episode's claim, and the immediate relock gets one new attempt.
+    #expect(unlocker.tick() == .passwordRejected)
+    #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
+    #expect(unlocker.tick() == .unlocked)
+    #expect(typist.typed.count == 2)
+}
+
 @Test func pausedNeverTouchesTheCamera() {
     let system = FakeSystem()
     let matcher = FakeMatcher()

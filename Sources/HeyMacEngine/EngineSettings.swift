@@ -86,8 +86,7 @@ public final class EngineSettings: @unchecked Sendable {
     /// Persists the once-per-lock safety latch across Hey Mac restarts. The unlocker clears
     /// it only after macOS confirms that this lock episode ended.
     public var lockScreenPasswordAttemptedThisEpisode: Bool {
-        get { Self.lockScreenAttemptStateLock.withLock { defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) } }
-        set { Self.lockScreenAttemptStateLock.withLock { defaults.set(newValue, forKey: Key.lockScreenPasswordAttemptedThisEpisode) } }
+        Self.lockScreenAttemptStateLock.withLock { defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) }
     }
 
     /// Atomically claims the sole automatic password attempt for this lock episode,
@@ -100,11 +99,13 @@ public final class EngineSettings: @unchecked Sendable {
         }
     }
 
-    public func clearLockScreenPasswordAttemptAfterUnlock() {
+    public func clearLockScreenPasswordAttemptAfterUnlock(isLocked: () -> Bool?) -> Bool {
         Self.lockScreenAttemptStateLock.withLock {
+            guard isLocked() == false else { return false }
             if defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) {
                 defaults.set(false, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
             }
+            return true
         }
     }
 

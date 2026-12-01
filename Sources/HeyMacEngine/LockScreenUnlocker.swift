@@ -80,7 +80,6 @@ public final class LockScreenUnlocker: @unchecked Sendable {
     private let stateLock = NSLock()
     private var running = false
     private var stopRequested = false
-    private var attemptedThisEpisode: Bool
     private var scansThisEpisode = 0
     private var gracePeriodElapsedThisEpisode = false
     private var lastReportedProblem: String?
@@ -92,7 +91,6 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         self.matcher = matcher
         self.typist = typist
         self.settings = settings
-        attemptedThisEpisode = settings.lockScreenPasswordAttemptedThisEpisode
         self.environment = environment
         self.onEvent = onEvent
     }
@@ -126,12 +124,11 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         case .some(true):
             break
         case .some(false):
-            resetEpisodeAfterConfirmedUnlock()
-            return .notLocked
+            return resetEpisodeAfterConfirmedUnlock() ? .notLocked : .blocked("lock state changed")
         case .none:
             return .blocked("lock state unknown")
         }
-        if stateLock.withLock({ attemptedThisEpisode }) { return .alreadyAttempted }
+        if settings.lockScreenPasswordAttemptedThisEpisode { return .alreadyAttempted }
         if stateLock.withLock({ scansThisEpisode }) >= Self.maxScansPerEpisode {
             if !environment.displayIsAwake() { stateLock.withLock { scansThisEpisode = 0 } }
             return .retriesExhausted
@@ -189,18 +186,16 @@ public final class LockScreenUnlocker: @unchecked Sendable {
 
         guard shouldKeepScanning else {
             onEvent(.lockScreenScanEnded)
-            if environment.isLocked() == false { resetEpisodeAfterConfirmedUnlock(); return .notLocked }
+            if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() { return .notLocked }
             return .blocked(settings.paused ? "paused" : "stopped")
         }
         guard settings.claimLockScreenPasswordAttempt() else {
-            stateLock.withLock { attemptedThisEpisode = true }
             onEvent(.lockScreenScanEnded)
             return .alreadyAttempted
         }
-        stateLock.withLock { attemptedThisEpisode = true }
         guard shouldKeepScanning else {
             onEvent(.lockScreenScanEnded)
-            if environment.isLocked() == false { resetEpisodeAfterConfirmedUnlock(); return .notLocked }
+            if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() { return .notLocked }
             return .blocked(settings.paused ? "paused" : "stopped")
         }
         let watcher = ScreensaverWatcher(
@@ -220,8 +215,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         while elapsed < Self.unlockConfirmationDelay {
             environment.sleep(Self.unlockPollInterval)
             elapsed += Self.unlockPollInterval
-            if environment.isLocked() == false {
-                resetEpisodeAfterConfirmedUnlock()
+            if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() {
                 onEvent(.lockScreenUnlocked(summary: outcome.summary))
                 return .unlocked
             }
@@ -234,14 +228,15 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         !isStopRequested && !settings.paused && environment.isLocked() == true && environment.displayIsAwake()
     }
 
-    private func resetEpisodeAfterConfirmedUnlock() {
+    @discardableResult
+    private func resetEpisodeAfterConfirmedUnlock() -> Bool {
+        guard settings.clearLockScreenPasswordAttemptAfterUnlock(isLocked: environment.isLocked) else { return false }
         stateLock.withLock {
-            attemptedThisEpisode = false
             scansThisEpisode = 0
             gracePeriodElapsedThisEpisode = false
             lastReportedProblem = nil
         }
-        settings.clearLockScreenPasswordAttemptAfterUnlock()
+        return true
     }
 
     private func waitOutAnimation(_ duration: TimeInterval) {

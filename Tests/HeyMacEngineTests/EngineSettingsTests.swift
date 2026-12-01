@@ -9,7 +9,7 @@ import Foundation
     #expect(settings.lockScreenGracePeriod == .tenSeconds)
 
     settings.lockScreenEnabled = true
-    settings.lockScreenPasswordAttemptedThisEpisode = true
+    #expect(settings.claimLockScreenPasswordAttempt())
     settings.strictness = .strict
     settings.launchAtLogin = false
     settings.lockScreenGracePeriod = .off
@@ -66,7 +66,7 @@ import Foundation
 
     #expect(first.claimLockScreenPasswordAttempt())
     #expect(!second.claimLockScreenPasswordAttempt())
-    second.clearLockScreenPasswordAttemptAfterUnlock()
+    #expect(second.clearLockScreenPasswordAttemptAfterUnlock(isLocked: { false }))
     #expect(first.claimLockScreenPasswordAttempt())
 }
 
