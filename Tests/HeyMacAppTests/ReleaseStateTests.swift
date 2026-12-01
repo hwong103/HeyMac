@@ -74,6 +74,22 @@ struct ReleaseStateTests {
         #expect(!AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: false, attemptWasClaimed: true))
         #expect(!AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: true, attemptWasClaimed: false))
     }
+    @Test func queuedPasswordRejectionOnlyAppliesToItsCurrentLockEpisode() {
+        let current = LockScreenObservation(isLocked: true, generation: 12, attemptWasClaimed: true)
+        #expect(AppModel.shouldApplyPasswordRejection(episodeGeneration: 12, current: current))
+        #expect(!AppModel.shouldApplyPasswordRejection(
+            episodeGeneration: 11,
+            current: LockScreenObservation(isLocked: true, generation: 12, attemptWasClaimed: true)
+        ))
+        #expect(!AppModel.shouldApplyPasswordRejection(
+            episodeGeneration: 12,
+            current: LockScreenObservation(isLocked: false, generation: 13, attemptWasClaimed: false)
+        ))
+        #expect(AppModel.shouldApplyPasswordRejection(
+            episodeGeneration: 12,
+            current: LockScreenObservation(isLocked: nil, generation: 12, attemptWasClaimed: true)
+        ))
+    }
     @Test func emptyAppSelectionOffersDirectPicker() throws {
         let model = try sample("empty-apps")
         #expect(model.protectionStatus.tone == .warn)

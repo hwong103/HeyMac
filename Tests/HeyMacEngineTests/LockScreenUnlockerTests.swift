@@ -36,7 +36,10 @@ private func makeUnlocker(
     let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: recorder)
 
     #expect(unlocker.tick() == .passwordRejected)
-    #expect(recorder.events == [.lockScreenScanning, .lockScreenPasswordRejected])
+    #expect(recorder.events == [
+        .lockScreenScanning,
+        .lockScreenPasswordRejected(episodeGeneration: settings.lockScreenEpisodeGeneration)
+    ])
     #expect(settings.lockScreenPasswordAttemptedThisEpisode)
 
     // Same lock episode: no second attempt.
@@ -238,7 +241,10 @@ private func makeUnlocker(
     // clears that lock episode's claim, and the immediate relock gets one new attempt.
     #expect(unlocker.tick() == .blocked("lock episode changed"))
     #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
-    #expect(!recorder.events.contains(.lockScreenPasswordRejected))
+    #expect(recorder.events.allSatisfy { event in
+        if case .lockScreenPasswordRejected = event { return false }
+        return true
+    })
     #expect(unlocker.tick() == .unlocked)
     #expect(typist.typed.count == 2)
 }

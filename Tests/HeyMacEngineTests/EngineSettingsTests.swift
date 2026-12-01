@@ -74,9 +74,13 @@ import Foundation
     #expect(try second.withLockScreenPasswordAttempt(
         episodeGeneration: generation, isLocked: { true }, isEligible: { true }, submit: {}
     ) == .alreadyAttempted)
-    #expect(second.clearLockScreenPasswordAttemptAfterUnlock(isLocked: { nil }) == nil)
+    let unknown = second.observeLockScreenState(isLocked: { nil })
+    #expect(unknown.isLocked == nil)
+    #expect(unknown.attemptWasClaimed)
     #expect(first.lockScreenEpisodeGeneration == generation)
-    #expect(second.clearLockScreenPasswordAttemptAfterUnlock(isLocked: { false }) == generation + 1)
+    let unlocked = second.observeLockScreenState(isLocked: { false })
+    #expect(unlocked.generation == generation + 1)
+    #expect(!unlocked.attemptWasClaimed)
     #expect(first.lockScreenEpisodeGeneration == generation + 1)
     let nextGeneration = first.observeLockScreenState(isLocked: { true }).generation
     #expect(nextGeneration == generation + 2)

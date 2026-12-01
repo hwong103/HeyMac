@@ -26,6 +26,7 @@ final class AppModel {
     private(set) var lockScreenEnabled = false
     private(set) var paused = false
     private(set) var lockScreenAttemptUnconfirmed = false
+    private var lockScreenAttemptUnconfirmedGeneration: UInt64?
     private(set) var strictness: MatchStrictness = .normal
     private(set) var lockScreenGracePeriod: LockScreenGracePeriod = .tenSeconds
     private(set) var preferredCameraUniqueID: String?
@@ -92,7 +93,7 @@ final class AppModel {
         precondition(Self.uiSnapshotMode)
         setupComplete = true; lockScreenEnabled = true; appLockEnabled = true
         paused = false; busy = false; cameraAuthorized = true; accessibilityTrusted = true
-        lockScreenAttemptUnconfirmed = false; snapshotPasswordSaved = true
+        lockScreenAttemptUnconfirmed = false; lockScreenAttemptUnconfirmedGeneration = nil; snapshotPasswordSaved = true
         startupError = nil; engineError = nil; actionError = nil; appLockApps = apps
         for token in scenario.split(separator: "+").map(String.init) {
         switch token {
@@ -150,9 +151,11 @@ final class AppModel {
         lockScreenGracePeriod = settings.lockScreenGracePeriod
         preferredCameraUniqueID = settings.preferredCameraUniqueID
         launchAtLogin = settings.launchAtLogin
+        let lockObservation = settings.observeLockScreenState(isLocked: { isScreenLocked() })
         lockScreenAttemptUnconfirmed = Self.shouldShowUnconfirmedPasswordAttempt(
-            isLocked: isScreenLocked(), attemptWasClaimed: settings.lockScreenPasswordAttemptedThisEpisode
+            isLocked: lockObservation.isLocked, attemptWasClaimed: lockObservation.attemptWasClaimed
         )
+        lockScreenAttemptUnconfirmedGeneration = lockScreenAttemptUnconfirmed ? lockObservation.generation : nil
         appLockEnabled = AppLockController.shared.store.enabled
         appLockApps = AppLockController.shared.store.apps
     }
@@ -162,9 +165,11 @@ final class AppModel {
         unlocksToday = activityStore.unlocksToday
         accessibilityTrusted = AXIsProcessTrusted()
         cameraAuthorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+        let lockObservation = settings.observeLockScreenState(isLocked: { isScreenLocked() })
         lockScreenAttemptUnconfirmed = Self.shouldShowUnconfirmedPasswordAttempt(
-            isLocked: isScreenLocked(), attemptWasClaimed: settings.lockScreenPasswordAttemptedThisEpisode
+            isLocked: lockObservation.isLocked, attemptWasClaimed: lockObservation.attemptWasClaimed
         )
+        lockScreenAttemptUnconfirmedGeneration = lockScreenAttemptUnconfirmed ? lockObservation.generation : nil
     }
 
     // MARK: - Engine
@@ -194,20 +199,36 @@ final class AppModel {
     }
 
     func handle(_ event: EngineEvent) {
+        var deliverToOverlay = true
         switch event {
         case .lockScreenScanning:
             lockScreenAttemptUnconfirmed = false
+            lockScreenAttemptUnconfirmedGeneration = nil
             activityStore.recordEvent(.scanning)
             lastEvent = activityStore.lastEvent
         case .lockScreenUnlocked:
             lockScreenAttemptUnconfirmed = false
+            lockScreenAttemptUnconfirmedGeneration = nil
             activityStore.recordEvent(.unlocked)
             lastEvent = activityStore.lastEvent
             countUnlock()
-        case .lockScreenPasswordRejected:
+        case .lockScreenPasswordRejected(let episodeGeneration):
             activityStore.recordEvent(.passwordRejected)
             lastEvent = activityStore.lastEvent
-            lockScreenAttemptUnconfirmed = true
+            let lockObservation = settings.observeLockScreenState(isLocked: { isScreenLocked() })
+            let isCurrentRejection = Self.shouldApplyPasswordRejection(
+                episodeGeneration: episodeGeneration, current: lockObservation
+            )
+            if isCurrentRejection {
+                lockScreenAttemptUnconfirmed = true
+                lockScreenAttemptUnconfirmedGeneration = episodeGeneration
+            } else {
+                if lockScreenAttemptUnconfirmedGeneration == episodeGeneration {
+                    lockScreenAttemptUnconfirmed = false
+                    lockScreenAttemptUnconfirmedGeneration = nil
+                }
+                deliverToOverlay = false
+            }
         case .lockScreenNoMatch:
             activityStore.recordEvent(.noMatch)
             lastEvent = activityStore.lastEvent
@@ -221,7 +242,7 @@ final class AppModel {
             lastEvent = reason
             activityStore.recordEvent(lastEvent)
         }
-        NotchOverlayController.shared.handle(event)
+        if deliverToOverlay { NotchOverlayController.shared.handle(event) }
     }
 
     private func restoreActivity() {
@@ -400,6 +421,7 @@ final class AppModel {
         do {
             try runtime.saveLoginPassword(password)
             lockScreenAttemptUnconfirmed = false
+            lockScreenAttemptUnconfirmedGeneration = nil
             reloadSettings()
             log.write("stored login password updated")
             return nil
@@ -418,6 +440,7 @@ final class AppModel {
                 settings.setupComplete = false
                 settings.lockScreenEnabled = false
                 lockScreenAttemptUnconfirmed = false
+                lockScreenAttemptUnconfirmedGeneration = nil
                 reloadSettings()
                 refreshSystemState()
                 log.write("face data and saved login password removed; App Lock settings retained")

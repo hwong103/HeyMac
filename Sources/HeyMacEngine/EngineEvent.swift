@@ -5,7 +5,7 @@ public enum EngineEvent: Equatable, Sendable {
     /// the earliest moment a "we're checking" indicator can honestly appear.
     case lockScreenScanning
     case lockScreenUnlocked(summary: String)
-    case lockScreenPasswordRejected
+    case lockScreenPasswordRejected(episodeGeneration: UInt64)
     case lockScreenNoMatch(details: String)
     case lockScreenNoFace(details: String)
     /// A scan that began with `lockScreenScanning` ended without an unlock result — the indicator must close.

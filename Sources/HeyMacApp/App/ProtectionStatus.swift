@@ -1,4 +1,5 @@
 import Foundation
+import HeyMacEngine
 
 /// One status model for Settings and the menu, including the action that resolves it.
 struct ProtectionStatus {
@@ -14,6 +15,10 @@ struct ProtectionStatus {
 extension AppModel {
     static func shouldShowUnconfirmedPasswordAttempt(isLocked: Bool?, attemptWasClaimed: Bool) -> Bool {
         attemptWasClaimed && isLocked != false
+    }
+
+    static func shouldApplyPasswordRejection(episodeGeneration: UInt64, current: LockScreenObservation) -> Bool {
+        current.attemptWasClaimed && current.isLocked != false && current.generation == episodeGeneration
     }
 
     var hasSavedPassword: Bool { Self.uiSnapshotMode ? snapshotPasswordSaved : (runtime?.hasLoginPassword ?? false) }

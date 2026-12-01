@@ -1,6 +1,18 @@
 import Foundation
 import HeyMacCore
 
+public struct LockScreenObservation: Equatable, Sendable {
+    public let isLocked: Bool?
+    public let generation: UInt64
+    public let attemptWasClaimed: Bool
+
+    public init(isLocked: Bool?, generation: UInt64, attemptWasClaimed: Bool) {
+        self.isLocked = isLocked
+        self.generation = generation
+        self.attemptWasClaimed = attemptWasClaimed
+    }
+}
+
 public enum MatchStrictness: String, CaseIterable, Sendable {
     case relaxed, normal, strict
 
@@ -99,11 +111,15 @@ public final class EngineSettings: @unchecked Sendable {
     /// Records confirmed lock transitions shared by overlapping engine instances.
     /// Unknown lock state must never be recorded as either transition.
     @discardableResult
-    public func observeLockScreenState(isLocked: () -> Bool?) -> (isLocked: Bool?, generation: UInt64) {
+    public func observeLockScreenState(isLocked: () -> Bool?) -> LockScreenObservation {
         Self.lockScreenAttemptStateLock.withLock {
             let lockState = isLocked()
             if let lockState { _ = recordLockScreenState(isLocked: lockState) }
-            return (lockState, UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration))))
+            return LockScreenObservation(
+                isLocked: lockState,
+                generation: UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration))),
+                attemptWasClaimed: defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode)
+            )
         }
     }
 
@@ -136,13 +152,6 @@ public final class EngineSettings: @unchecked Sendable {
             defaults.set(true, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
             try submit()
             return .submitted
-        }
-    }
-
-    public func clearLockScreenPasswordAttemptAfterUnlock(isLocked: () -> Bool?) -> UInt64? {
-        Self.lockScreenAttemptStateLock.withLock {
-            guard isLocked() == false else { return nil }
-            return recordLockScreenState(isLocked: false)
         }
     }
 

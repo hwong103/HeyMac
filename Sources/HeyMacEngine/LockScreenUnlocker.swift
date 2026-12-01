@@ -272,7 +272,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                 return .blocked("lock episode changed")
             }
         }
-        onEvent(.lockScreenPasswordRejected)
+        onEvent(.lockScreenPasswordRejected(episodeGeneration: episodeGeneration))
         return .passwordRejected
     }
 
@@ -281,7 +281,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         return observation.isLocked == true && canSubmitPassword
     }
 
-    private func observeLockState() -> (isLocked: Bool?, generation: UInt64) {
+    private func observeLockState() -> LockScreenObservation {
         settings.observeLockScreenState(isLocked: environment.isLocked)
     }
 
