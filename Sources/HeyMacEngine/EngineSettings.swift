@@ -1,4 +1,17 @@
 import Foundation
+import HeyMacCore
+
+public struct LockScreenObservation: Equatable, Sendable {
+    public let isLocked: Bool?
+    public let generation: UInt64
+    public let attemptWasClaimed: Bool
+
+    public init(isLocked: Bool?, generation: UInt64, attemptWasClaimed: Bool) {
+        self.isLocked = isLocked
+        self.generation = generation
+        self.attemptWasClaimed = attemptWasClaimed
+    }
+}
 
 public enum MatchStrictness: String, CaseIterable, Sendable {
     case relaxed, normal, strict
@@ -40,23 +53,29 @@ public enum LockScreenGracePeriod: Int, CaseIterable, Sendable {
 
 /// Non-secret preferences. Secrets (enrollment, login password) stay in SecureStore.
 public final class EngineSettings: @unchecked Sendable {
+    private static let lockScreenAttemptStateLock = NSLock()
+
     private enum Key {
         static let onboardingComplete = "onboardingComplete"
         static let setupComplete = "setupComplete"
         static let lockScreenEnabled = "lockScreenEnabled"
         static let paused = "paused"
-        static let lockScreenNeedsPassword = "lockScreenNeedsPassword"
+        static let lockScreenPasswordAttemptedThisEpisode = "lockScreenPasswordAttemptedThisEpisode"
+        static let lockScreenEpisodeGeneration = "lockScreenEpisodeGeneration"
+        static let lastObservedLockScreenState = "lastObservedLockScreenState"
+        static let legacyLockScreenNeedsPassword = "lockScreenNeedsPassword"
         static let strictness = "matchStrictness"
         static let launchAtLogin = "launchAtLogin"
         static let preferredCameraUniqueID = "preferredCameraUniqueID"
         static let lockScreenGracePeriod = "lockScreenGracePeriod"
-        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenNeedsPassword, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
+        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenPasswordAttemptedThisEpisode, lockScreenEpisodeGeneration, lastObservedLockScreenState, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
     }
 
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        defaults.removeObject(forKey: Key.legacyLockScreenNeedsPassword)
     }
 
     public var onboardingComplete: Bool {
@@ -79,11 +98,61 @@ public final class EngineSettings: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.paused) }
     }
 
-    /// Set when a typed password left the screen locked; auto-typing stays off until the
-    /// user saves the password again.
-    public var lockScreenNeedsPassword: Bool {
-        get { defaults.bool(forKey: Key.lockScreenNeedsPassword) }
-        set { defaults.set(newValue, forKey: Key.lockScreenNeedsPassword) }
+    /// Persists the once-per-lock safety latch across Hey Mac restarts. The unlocker clears
+    /// it only after macOS confirms that this lock episode ended.
+    public var lockScreenPasswordAttemptedThisEpisode: Bool {
+        Self.lockScreenAttemptStateLock.withLock { defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) }
+    }
+
+    public var lockScreenEpisodeGeneration: UInt64 {
+        Self.lockScreenAttemptStateLock.withLock { UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration))) }
+    }
+
+    /// Records confirmed lock transitions shared by overlapping engine instances.
+    /// Unknown lock state must never be recorded as either transition.
+    @discardableResult
+    public func observeLockScreenState(isLocked: () -> Bool?) -> LockScreenObservation {
+        Self.lockScreenAttemptStateLock.withLock {
+            let lockState = isLocked()
+            if let lockState { _ = recordLockScreenState(isLocked: lockState) }
+            return LockScreenObservation(
+                isLocked: lockState,
+                generation: UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration))),
+                attemptWasClaimed: defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode)
+            )
+        }
+    }
+
+    private func recordLockScreenState(isLocked: Bool) -> UInt64 {
+        let previous = defaults.object(forKey: Key.lastObservedLockScreenState) as? Bool
+        if previous != isLocked {
+            let nextGeneration = max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration)) &+ 1
+            defaults.set(nextGeneration, forKey: Key.lockScreenEpisodeGeneration)
+            defaults.set(isLocked, forKey: Key.lastObservedLockScreenState)
+        }
+        if !isLocked, defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) {
+            defaults.set(false, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
+        }
+        return UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration)))
+    }
+
+    /// Serializes the final lock check, latch claim, and password injection against
+    /// confirmed-unlock resets from another engine instance.
+    public func withLockScreenPasswordAttempt(
+        episodeGeneration: UInt64, isLocked: () -> Bool?, isEligible: () -> Bool, submit: () throws -> Void
+    ) throws -> PasswordSubmissionResult {
+        try Self.lockScreenAttemptStateLock.withLock {
+            let lockState = isLocked()
+            guard let lockState else { return .lockStateUnknown }
+            let generation = recordLockScreenState(isLocked: lockState)
+            guard lockState else { return .lockEpisodeChanged }
+            guard generation == episodeGeneration else { return .lockEpisodeChanged }
+            guard isEligible() else { return .cancelled }
+            guard !defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) else { return .alreadyAttempted }
+            defaults.set(true, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
+            try submit()
+            return .submitted
+        }
     }
 
     /// Time to wait after a lock is detected before starting a face scan. Older installs
@@ -110,6 +179,8 @@ public final class EngineSettings: @unchecked Sendable {
     }
 
     public func resetAll() {
-        Key.all.forEach { defaults.removeObject(forKey: $0) }
+        Self.lockScreenAttemptStateLock.withLock {
+            Key.all.forEach { defaults.removeObject(forKey: $0) }
+        }
     }
 }

@@ -47,13 +47,48 @@ struct ReleaseStateTests {
         #expect(model.appStatus.label == "Active")
         #expect(model.protectionStatus.tone == .warn)
     }
-    @Test func missingAndRejectedPasswordsCannotReportLockScreenReady() throws {
-        for scenario in ["password-missing", "password-rejected"] {
-            let model = try sample(scenario)
-            #expect(model.lockStatus.tone == .warn)
-            #expect(model.protectionStatus.action == .lockScreen)
-            #expect(model.appStatus.label == "Active")
-        }
+    @Test func missingPasswordCannotReportReadyAndRejectedAttemptRemainsRecoverable() throws {
+        let missing = try sample("password-missing")
+        #expect(missing.lockStatus.tone == .warn)
+        #expect(missing.protectionStatus.action == .lockScreen)
+        #expect(missing.appStatus.label == "Active")
+
+        let rejected = try sample("password-rejected")
+        #expect(rejected.lockStatus.tone == .warn)
+        #expect(rejected.lockStatus.label == "Will retry next lock")
+        #expect(rejected.lockStatus.detail.contains("try once again on a later lock"))
+        #expect(rejected.protectionStatus.action == .lockScreen)
+        #expect(rejected.appStatus.label == "Active")
+
+        let paused = try sample("password-rejected+paused")
+        #expect(paused.lockStatus.label == "Paused")
+        #expect(!paused.problems.contains { $0.contains("try again on a later lock") })
+
+        let off = try sample("password-rejected+lock-off")
+        #expect(off.lockStatus.label == "Off")
+        #expect(!off.problems.contains { $0.contains("try again on a later lock") })
+    }
+    @Test func persistedAttemptWarningReturnsOnlyWhileTheLockMayStillBeActive() {
+        #expect(AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: true, attemptWasClaimed: true))
+        #expect(AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: nil, attemptWasClaimed: true))
+        #expect(!AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: false, attemptWasClaimed: true))
+        #expect(!AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: true, attemptWasClaimed: false))
+    }
+    @Test func queuedPasswordRejectionOnlyAppliesToItsCurrentLockEpisode() {
+        let current = LockScreenObservation(isLocked: true, generation: 12, attemptWasClaimed: true)
+        #expect(AppModel.shouldApplyPasswordRejection(episodeGeneration: 12, current: current))
+        #expect(!AppModel.shouldApplyPasswordRejection(
+            episodeGeneration: 11,
+            current: LockScreenObservation(isLocked: true, generation: 12, attemptWasClaimed: true)
+        ))
+        #expect(!AppModel.shouldApplyPasswordRejection(
+            episodeGeneration: 12,
+            current: LockScreenObservation(isLocked: false, generation: 13, attemptWasClaimed: false)
+        ))
+        #expect(AppModel.shouldApplyPasswordRejection(
+            episodeGeneration: 12,
+            current: LockScreenObservation(isLocked: nil, generation: 12, attemptWasClaimed: true)
+        ))
     }
     @Test func emptyAppSelectionOffersDirectPicker() throws {
         let model = try sample("empty-apps")
@@ -128,7 +163,7 @@ struct ReleaseStateTests {
             let model = try sample(scenario)
             let faceReady = model.setupComplete && model.cameraAuthorized && !model.paused && !model.busy && model.engineError == nil
             if model.lockStatus.label == "Ready" {
-                #expect(model.lockScreenEnabled && faceReady && model.accessibilityTrusted && model.hasSavedPassword && !model.lockScreenNeedsPassword, "False Lock Screen readiness: \(scenario)")
+                #expect(model.lockScreenEnabled && faceReady && model.accessibilityTrusted && model.hasSavedPassword && !model.lockScreenAttemptUnconfirmed, "False Lock Screen readiness: \(scenario)")
             }
             if model.appStatus.label == "Active" {
                 #expect(model.appLockEnabled && !model.appLockApps.isEmpty && faceReady, "False App Lock readiness: \(scenario)")

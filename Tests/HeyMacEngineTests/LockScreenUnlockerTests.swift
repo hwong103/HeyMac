@@ -24,10 +24,9 @@ private func makeUnlocker(
     #expect(unlocker.tick() == .unlocked)
     #expect(typist.typed == ["hunter2"])
     #expect(recorder.events == [.lockScreenScanning, .lockScreenUnlocked(summary: matchedOutcome().summary)])
-    #expect(settings.lockScreenNeedsPassword == false)
 }
 
-@Test func aRejectedPasswordStopsFurtherTyping() {
+@Test func anUnconfirmedPasswordOnlyBlocksItsCurrentLockAndFutureLocksCanRetry() {
     let system = FakeSystem()
     let matcher = FakeMatcher()
     matcher.outcome = matchedOutcome()
@@ -37,17 +36,217 @@ private func makeUnlocker(
     let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: recorder)
 
     #expect(unlocker.tick() == .passwordRejected)
-    #expect(settings.lockScreenNeedsPassword == true)
-    #expect(recorder.events == [.lockScreenScanning, .lockScreenPasswordRejected])
+    #expect(recorder.events == [
+        .lockScreenScanning,
+        .lockScreenPasswordRejected(episodeGeneration: settings.lockScreenEpisodeGeneration)
+    ])
+    #expect(settings.lockScreenPasswordAttemptedThisEpisode)
 
     // Same lock episode: no second attempt.
     #expect(unlocker.tick() == .alreadyAttempted)
-    // A new lock episode still refuses, because the stored password is known bad.
+
+    // An unknown state must not clear the one-attempt latch for this episode.
+    system.locked = nil
+    #expect(unlocker.tick() == .blocked("lock state unknown"))
+    system.locked = true
+    #expect(unlocker.tick() == .alreadyAttempted)
+    #expect(typist.typed.count == 1)
+
+    // Restarting the engine during the same lock episode cannot send the password again.
+    let restartedTypist = FakeTypist(system: system, unlocks: false)
+    let restarted = makeUnlocker(system: system, matcher: matcher, typist: restartedTypist, settings: settings, recorder: EventRecorder())
+    #expect(restarted.tick() == .alreadyAttempted)
+    #expect(restartedTypist.typed.isEmpty)
+
+    // Only a confirmed unlock ends the episode. The next lock gets one fresh attempt.
     system.locked = false
     #expect(unlocker.tick() == .notLocked)
+    #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
     system.locked = true
-    #expect(unlocker.tick() == .blocked(VerificationGate.passwordRejected))
-    #expect(typist.typed.count == 1)
+    #expect(unlocker.tick() == .passwordRejected)
+    #expect(typist.typed.count == 2)
+}
+
+@Test func passwordAttemptIsAtomicallyClaimedAcrossOverlappingUnlockers() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+    }
+    let firstTypist = FakeTypist(system: system, unlocks: false)
+    let secondTypist = FakeTypist(system: system, unlocks: false)
+    let first = makeUnlocker(system: system, matcher: matcher, typist: firstTypist, settings: settings, recorder: EventRecorder())
+    let second = makeUnlocker(system: system, matcher: matcher, typist: secondTypist, settings: settings, recorder: EventRecorder())
+
+    #expect(first.tick() == .passwordRejected)
+    #expect(second.tick() == .alreadyAttempted)
+    #expect(firstTypist.typed.count == 1)
+    #expect(secondTypist.typed.isEmpty)
+}
+
+@Test func oldFaceMatchCannotUnlockANewEpisodeOrSkipItsGracePeriod() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .fiveSeconds
+    }
+    let typist = FakeTypist(system: system, unlocks: false)
+    let first = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+    let replacement = makeUnlocker(
+        system: system, matcher: FakeMatcher(), typist: FakeTypist(system: system, unlocks: false),
+        settings: settings, recorder: EventRecorder()
+    )
+    var scanTimes: [TimeInterval] = []
+    matcher.onRun = { scanTimes.append(system.slept.reduce(0, +)) }
+
+    system.onWakeDisplay = {
+        // Model macOS briefly confirming an unlock while the display wakes, then
+        // relocking before the original scan reaches its final pre-typing check.
+        system.locked = false
+        #expect(replacement.tick() == .notLocked)
+        system.locked = true
+    }
+
+    #expect(first.tick() == .blocked("lock episode changed"))
+    #expect(typist.typed.isEmpty)
+    #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
+
+    // The next lock is a fresh episode: it must wait its full grace period and
+    // obtain a new face match before it can submit anything.
+    system.onWakeDisplay = nil
+    #expect(first.tick() == .passwordRejected)
+    #expect(scanTimes.count == 2)
+    #expect(scanTimes[1] - scanTimes[0] >= 5)
+    #expect(typist.typed == ["hunter2"])
+}
+
+@Test func faceScanIsDiscardedWhenAnotherEngineObservesUnlockAndRelock() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .fiveSeconds
+    }
+    let typist = FakeTypist(system: system, unlocks: false)
+    let recorder = EventRecorder()
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: recorder)
+    let replacement = makeUnlocker(
+        system: system, matcher: FakeMatcher(), typist: FakeTypist(system: system, unlocks: false),
+        settings: settings, recorder: EventRecorder()
+    )
+    var scanTimes: [TimeInterval] = []
+    var simulatedUnlock = false
+    matcher.onRun = {
+        scanTimes.append(system.slept.reduce(0, +))
+        guard !simulatedUnlock else { return }
+        simulatedUnlock = true
+        system.locked = false
+        #expect(replacement.tick() == .notLocked)
+        system.locked = true
+    }
+
+    #expect(unlocker.tick() == .blocked("lock episode changed"))
+    #expect(typist.typed.isEmpty)
+    #expect(unlocker.tick() == .passwordRejected)
+    #expect(scanTimes.count == 2)
+    #expect(scanTimes[1] - scanTimes[0] >= 5)
+    #expect(typist.typed == ["hunter2"])
+}
+
+@Test func activeScanRecordsUnlockBeforeImmediateRelockAndResetsGraceAndScanBudget() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = VerificationOutcome()
+    matcher.onKeepGoing = { canContinue in
+        if !canContinue { system.locked = true }
+    }
+    let typist = FakeTypist(system: system, unlocks: true)
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .fiveSeconds
+    }
+    let recorder = EventRecorder()
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: recorder)
+    var scanTimes: [TimeInterval] = []
+
+    // Capture fake elapsed time at the point the face matcher actually starts.
+    matcher.onRun = {
+        scanTimes.append(system.slept.reduce(0, +))
+        if scanTimes.count == 2 {
+            system.locked = false
+            matcher.outcome = VerificationOutcome()
+        } else if scanTimes.count == 3 {
+            matcher.outcome = matchedOutcome()
+        }
+    }
+
+    #expect(unlocker.tick() == .noMatch)
+    #expect(unlocker.tick() == .blocked("lock episode changed"))
+    #expect(typist.typed.isEmpty)
+    #expect(recorder.events.contains(.lockScreenScanEnded))
+
+    #expect(unlocker.tick() == .unlocked)
+    #expect(scanTimes.count == 3)
+    #expect(scanTimes[2] - scanTimes[1] >= 5)
+    #expect(typist.typed == ["hunter2"])
+}
+
+@Test func confirmedUnlockClearsAttemptBeforeTheNextLockWithoutAnIdlePoll() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let typist = FakeTypist(system: system, unlocks: true)
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+    }
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+
+    #expect(unlocker.tick() == .unlocked)
+    #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
+    system.locked = true
+    #expect(unlocker.tick() == .unlocked)
+    #expect(typist.typed.count == 2)
+}
+
+@Test func replacementObservingUnlockClearsLatchBeforeAnImmediateRelock() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let typist = FakeTypist(system: system, unlocks: true)
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+    }
+    let recorder = EventRecorder()
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: recorder)
+    var replacement: LockScreenUnlocker?
+
+    system.onSleep = { _ in
+        guard system.locked == false, replacement == nil else { return }
+        replacement = makeUnlocker(
+            system: system, matcher: FakeMatcher(), typist: FakeTypist(system: system, unlocks: false),
+            settings: settings, recorder: EventRecorder()
+        )
+        #expect(replacement?.tick() == .notLocked)
+        system.locked = true
+    }
+
+    // The replacement observes the brief confirmed unlock before the prior engine polls,
+    // clears that lock episode's claim, and the immediate relock gets one new attempt.
+    #expect(unlocker.tick() == .blocked("lock episode changed"))
+    #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
+    #expect(recorder.events.allSatisfy { event in
+        if case .lockScreenPasswordRejected = event { return false }
+        return true
+    })
+    #expect(unlocker.tick() == .unlocked)
+    #expect(typist.typed.count == 2)
 }
 
 @Test func pausedNeverTouchesTheCamera() {
@@ -100,7 +299,7 @@ private func makeUnlocker(
     let settings = makeTestSettings { $0.lockScreenEnabled = true }
     let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
 
-    #expect(unlocker.tick() == .notLocked)
+    #expect(unlocker.tick() == .blocked("lock state unknown"))
     #expect(typist.typed.isEmpty)
 }
 

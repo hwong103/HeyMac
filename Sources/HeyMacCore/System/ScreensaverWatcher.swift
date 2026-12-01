@@ -13,6 +13,14 @@ public enum ScreensaverWatcherError: Error, Equatable {
     case lockStateUnknown
 }
 
+public enum PasswordSubmissionResult: Equatable {
+    case submitted
+    case alreadyAttempted
+    case lockEpisodeChanged
+    case lockStateUnknown
+    case cancelled
+}
+
 public final class ScreensaverWatcher {
     private let lockChecker: LockStateChecking
     private let typist: PasswordTyping
@@ -28,7 +36,10 @@ public final class ScreensaverWatcher {
     /// This method's sole responsibility is the safety-critical re-check: the screen
     /// must be confirmed locked immediately before typing, both before and after
     /// waking the display, since the lock state can change at any point.
-    public func attemptUnlock(password: String) throws {
+    @discardableResult
+    public func attemptUnlock(
+        password: String, submit: ((String) throws -> PasswordSubmissionResult)? = nil
+    ) throws -> PasswordSubmissionResult {
         switch lockChecker.isLocked() {
         case .some(true):
             break
@@ -49,6 +60,11 @@ public final class ScreensaverWatcher {
             throw ScreensaverWatcherError.lockStateUnknown
         }
 
-        try typist.typeAndReturn(password)
+        if let submit {
+            return try submit(password)
+        } else {
+            try typist.typeAndReturn(password)
+            return .submitted
+        }
     }
 }

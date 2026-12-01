@@ -182,7 +182,7 @@ struct SetupWizardView: View {
             if flow.model.accessibilityTrusted { primary("Continue") { flow.advance() } }
             else { primary("Open System Settings") { flow.model.requestAccessibility() } }
         case .password:
-            if flow.model.hasSavedPassword && !flow.model.lockScreenNeedsPassword {
+            if flow.model.hasSavedPassword {
                 primary("Continue") { flow.advance() }
             } else {
                 primary("Save Password and Continue") { flow.saveLoginPassword() }
@@ -442,7 +442,7 @@ struct SetupWizardView: View {
             circleIcon("lock", tint: WZ.accentText, bg: WZ.accentTint)
             h1("Finish Lock Screen Setup")
             bodyText("Hey Mac enters your saved Mac login password after recognizing you. Verify your identity before saving it. Your Mac password and Touch ID continue to work as usual.")
-            if flow.model.hasSavedPassword && !flow.model.lockScreenNeedsPassword {
+            if flow.model.hasSavedPassword {
                 StatusChip(text: "Password saved", tone: .good)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -503,7 +503,7 @@ struct SetupWizardView: View {
     }
 
     private var done: some View {
-        let lockReady = flow.model.setupComplete && flow.model.cameraAuthorized && flow.model.accessibilityTrusted && flow.model.hasSavedPassword && !flow.model.lockScreenNeedsPassword
+        let lockReady = flow.model.setupComplete && flow.model.cameraAuthorized && flow.model.accessibilityTrusted && flow.model.hasSavedPassword
         return VStack(spacing: 16) {
             circleIcon("checklist", tint: WZ.accentText, bg: WZ.accentTint)
             h1("Here’s what’s ready.", size: 27)

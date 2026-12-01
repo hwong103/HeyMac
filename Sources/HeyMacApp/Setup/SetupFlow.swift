@@ -245,7 +245,7 @@ final class SetupFlow {
     func finish() {
         guard !closed else { return }
         if startStep == .welcome {
-            if wantsLockScreen && model.setupComplete && model.cameraAuthorized && model.accessibilityTrusted && model.hasSavedPassword && !model.lockScreenNeedsPassword { model.setLockScreenEnabled(true) }
+            if wantsLockScreen && model.setupComplete && model.cameraAuthorized && model.accessibilityTrusted && model.hasSavedPassword { model.setLockScreenEnabled(true) }
             if wantsAppLock && !model.appLockApps.isEmpty { model.setAppLockEnabled(true) }
         }
         model.finishSetup()
