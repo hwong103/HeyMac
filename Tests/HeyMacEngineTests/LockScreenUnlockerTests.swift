@@ -64,6 +64,43 @@ private func makeUnlocker(
     #expect(typist.typed.count == 2)
 }
 
+@Test func passwordAttemptIsAtomicallyClaimedAcrossOverlappingUnlockers() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+    }
+    let firstTypist = FakeTypist(system: system, unlocks: false)
+    let secondTypist = FakeTypist(system: system, unlocks: false)
+    let first = makeUnlocker(system: system, matcher: matcher, typist: firstTypist, settings: settings, recorder: EventRecorder())
+    let second = makeUnlocker(system: system, matcher: matcher, typist: secondTypist, settings: settings, recorder: EventRecorder())
+
+    #expect(first.tick() == .passwordRejected)
+    #expect(second.tick() == .alreadyAttempted)
+    #expect(firstTypist.typed.count == 1)
+    #expect(secondTypist.typed.isEmpty)
+}
+
+@Test func confirmedUnlockClearsAttemptBeforeTheNextLockWithoutAnIdlePoll() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let typist = FakeTypist(system: system, unlocks: true)
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+    }
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+
+    #expect(unlocker.tick() == .unlocked)
+    #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
+    system.locked = true
+    #expect(unlocker.tick() == .unlocked)
+    #expect(typist.typed.count == 2)
+}
+
 @Test func pausedNeverTouchesTheCamera() {
     let system = FakeSystem()
     let matcher = FakeMatcher()

@@ -59,6 +59,20 @@ struct ReleaseStateTests {
         #expect(rejected.lockStatus.detail.contains("try once again on a later lock"))
         #expect(rejected.protectionStatus.action == .lockScreen)
         #expect(rejected.appStatus.label == "Active")
+
+        let paused = try sample("password-rejected+paused")
+        #expect(paused.lockStatus.label == "Paused")
+        #expect(!paused.problems.contains { $0.contains("try again on a later lock") })
+
+        let off = try sample("password-rejected+lock-off")
+        #expect(off.lockStatus.label == "Off")
+        #expect(!off.problems.contains { $0.contains("try again on a later lock") })
+    }
+    @Test func persistedAttemptWarningReturnsOnlyWhileTheLockMayStillBeActive() {
+        #expect(AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: true, attemptWasClaimed: true))
+        #expect(AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: nil, attemptWasClaimed: true))
+        #expect(!AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: false, attemptWasClaimed: true))
+        #expect(!AppModel.shouldShowUnconfirmedPasswordAttempt(isLocked: true, attemptWasClaimed: false))
     }
     @Test func emptyAppSelectionOffersDirectPicker() throws {
         let model = try sample("empty-apps")

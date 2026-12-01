@@ -57,6 +57,19 @@ import Foundation
     #expect(VerificationGate.lockScreen(settings, accessibilityTrusted: true) == .allow)
 }
 
+@Test func passwordAttemptClaimIsSharedAcrossSettingsInstances() {
+    let suiteName = "password-attempt-claim-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let first = EngineSettings(defaults: defaults)
+    let second = EngineSettings(defaults: defaults)
+
+    #expect(first.claimLockScreenPasswordAttempt())
+    #expect(!second.claimLockScreenPasswordAttempt())
+    second.clearLockScreenPasswordAttemptAfterUnlock()
+    #expect(first.claimLockScreenPasswordAttempt())
+}
+
 @Test func setupCanFinishWithoutEnrollingAFace() {
     let settings = EngineSettings(defaults: UserDefaults(suiteName: "setup-plan-\(UUID().uuidString)")!)
     #expect(!settings.onboardingComplete)

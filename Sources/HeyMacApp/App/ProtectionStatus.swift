@@ -12,6 +12,10 @@ struct ProtectionStatus {
 }
 
 extension AppModel {
+    static func shouldShowUnconfirmedPasswordAttempt(isLocked: Bool?, attemptWasClaimed: Bool) -> Bool {
+        attemptWasClaimed && isLocked != false
+    }
+
     var hasSavedPassword: Bool { Self.uiSnapshotMode ? snapshotPasswordSaved : (runtime?.hasLoginPassword ?? false) }
 
     var faceStatus: ProtectionStatus {
@@ -28,10 +32,10 @@ extension AppModel {
         if !setupComplete || !cameraAuthorized || startupError != nil || engineError != nil || busy { return faceStatus }
         if !accessibilityTrusted { return .init(title: "Lock Screen face unlock needs attention.", detail: "Allow Accessibility access to enter your saved password.", label: "Setup incomplete", tone: .warn, action: .lockScreen, actionTitle: "Finish Lock Screen Setup") }
         if !hasSavedPassword { return .init(title: "Lock Screen face unlock needs attention.", detail: "Save your Mac login password to finish setup.", label: "Needs login password", tone: .warn, action: .lockScreen, actionTitle: "Save Login Password…") }
+        if paused { return faceStatus }
         if lockScreenAttemptUnconfirmed {
             return .init(title: "The last password attempt wasn’t confirmed.", detail: "Face unlock will try once again on a later lock. If you changed your Mac password, update the saved password.", label: "Will retry next lock", tone: .warn, action: .lockScreen, actionTitle: "Update Saved Password…")
         }
-        if paused { return faceStatus }
         return .init(title: "Lock Screen is ready.", detail: "Face recognition is ready when you wake your Mac.", label: "Ready", tone: .good)
     }
 

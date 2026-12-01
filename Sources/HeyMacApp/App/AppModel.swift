@@ -125,7 +125,9 @@ final class AppModel {
         if setupComplete {
             if !cameraAuthorized { found.append("Camera access is off") }
             if lockScreenEnabled && !accessibilityTrusted { found.append("Accessibility permission is needed to type at the lock screen") }
-            if lockScreenAttemptUnconfirmed { found.append("The last password attempt wasn’t confirmed. Face unlock will try again on a later lock.") }
+            if lockScreenEnabled && !paused && lockScreenAttemptUnconfirmed {
+                found.append("The last password attempt wasn’t confirmed. Face unlock will try again on a later lock.")
+            }
         }
         if let actionError { found.append(actionError) }
         return found
@@ -148,6 +150,9 @@ final class AppModel {
         lockScreenGracePeriod = settings.lockScreenGracePeriod
         preferredCameraUniqueID = settings.preferredCameraUniqueID
         launchAtLogin = settings.launchAtLogin
+        lockScreenAttemptUnconfirmed = Self.shouldShowUnconfirmedPasswordAttempt(
+            isLocked: isScreenLocked(), attemptWasClaimed: settings.lockScreenPasswordAttemptedThisEpisode
+        )
         appLockEnabled = AppLockController.shared.store.enabled
         appLockApps = AppLockController.shared.store.apps
     }
@@ -157,6 +162,9 @@ final class AppModel {
         unlocksToday = activityStore.unlocksToday
         accessibilityTrusted = AXIsProcessTrusted()
         cameraAuthorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+        lockScreenAttemptUnconfirmed = Self.shouldShowUnconfirmedPasswordAttempt(
+            isLocked: isScreenLocked(), attemptWasClaimed: settings.lockScreenPasswordAttemptedThisEpisode
+        )
     }
 
     // MARK: - Engine

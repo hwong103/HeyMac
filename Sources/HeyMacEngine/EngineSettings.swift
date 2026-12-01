@@ -40,6 +40,8 @@ public enum LockScreenGracePeriod: Int, CaseIterable, Sendable {
 
 /// Non-secret preferences. Secrets (enrollment, login password) stay in SecureStore.
 public final class EngineSettings: @unchecked Sendable {
+    private static let lockScreenAttemptStateLock = NSLock()
+
     private enum Key {
         static let onboardingComplete = "onboardingComplete"
         static let setupComplete = "setupComplete"
@@ -84,8 +86,26 @@ public final class EngineSettings: @unchecked Sendable {
     /// Persists the once-per-lock safety latch across Hey Mac restarts. The unlocker clears
     /// it only after macOS confirms that this lock episode ended.
     public var lockScreenPasswordAttemptedThisEpisode: Bool {
-        get { defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) }
-        set { defaults.set(newValue, forKey: Key.lockScreenPasswordAttemptedThisEpisode) }
+        get { Self.lockScreenAttemptStateLock.withLock { defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) } }
+        set { Self.lockScreenAttemptStateLock.withLock { defaults.set(newValue, forKey: Key.lockScreenPasswordAttemptedThisEpisode) } }
+    }
+
+    /// Atomically claims the sole automatic password attempt for this lock episode,
+    /// including when an old engine is winding down as a replacement starts.
+    public func claimLockScreenPasswordAttempt() -> Bool {
+        Self.lockScreenAttemptStateLock.withLock {
+            guard !defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) else { return false }
+            defaults.set(true, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
+            return true
+        }
+    }
+
+    public func clearLockScreenPasswordAttemptAfterUnlock() {
+        Self.lockScreenAttemptStateLock.withLock {
+            if defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) {
+                defaults.set(false, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
+            }
+        }
     }
 
     /// Time to wait after a lock is detected before starting a face scan. Older installs
@@ -112,6 +132,8 @@ public final class EngineSettings: @unchecked Sendable {
     }
 
     public func resetAll() {
-        Key.all.forEach { defaults.removeObject(forKey: $0) }
+        Self.lockScreenAttemptStateLock.withLock {
+            Key.all.forEach { defaults.removeObject(forKey: $0) }
+        }
     }
 }
