@@ -2,14 +2,17 @@ import Testing
 import Foundation
 @testable import HeyMacEngine
 
-@Test func settingsRoundTripAndResetToDefaults() {
+@Test func settingsRoundTripAndResetToDefaults() throws {
     let settings = makeTestSettings()
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
     #expect(settings.lockScreenGracePeriod == .tenSeconds)
 
     settings.lockScreenEnabled = true
-    #expect(settings.claimLockScreenPasswordAttempt())
+    let generation = settings.observeLockScreenState(isLocked: true)
+    #expect(try settings.withLockScreenPasswordAttempt(
+        episodeGeneration: generation, isLocked: { true }, isEligible: { true }, submit: {}
+    ) == .submitted)
     settings.strictness = .strict
     settings.launchAtLogin = false
     settings.lockScreenGracePeriod = .off
@@ -57,17 +60,29 @@ import Foundation
     #expect(VerificationGate.lockScreen(settings, accessibilityTrusted: true) == .allow)
 }
 
-@Test func passwordAttemptClaimIsSharedAcrossSettingsInstances() {
+@Test func passwordAttemptSubmissionIsSharedAcrossSettingsInstancesAndLockTransitions() throws {
     let suiteName = "password-attempt-claim-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!
     defer { defaults.removePersistentDomain(forName: suiteName) }
     let first = EngineSettings(defaults: defaults)
     let second = EngineSettings(defaults: defaults)
 
-    #expect(first.claimLockScreenPasswordAttempt())
-    #expect(!second.claimLockScreenPasswordAttempt())
-    #expect(second.clearLockScreenPasswordAttemptAfterUnlock(isLocked: { false }))
-    #expect(first.claimLockScreenPasswordAttempt())
+    let generation = first.observeLockScreenState(isLocked: true)
+    #expect(try first.withLockScreenPasswordAttempt(
+        episodeGeneration: generation, isLocked: { true }, isEligible: { true }, submit: {}
+    ) == .submitted)
+    #expect(try second.withLockScreenPasswordAttempt(
+        episodeGeneration: generation, isLocked: { true }, isEligible: { true }, submit: {}
+    ) == .alreadyAttempted)
+    #expect(second.clearLockScreenPasswordAttemptAfterUnlock(isLocked: { nil }) == nil)
+    #expect(first.lockScreenEpisodeGeneration == generation)
+    #expect(second.clearLockScreenPasswordAttemptAfterUnlock(isLocked: { false }) == generation + 1)
+    #expect(first.lockScreenEpisodeGeneration == generation + 1)
+    let nextGeneration = first.observeLockScreenState(isLocked: true)
+    #expect(nextGeneration == generation + 2)
+    #expect(try first.withLockScreenPasswordAttempt(
+        episodeGeneration: nextGeneration, isLocked: { true }, isEligible: { true }, submit: {}
+    ) == .submitted)
 }
 
 @Test func setupCanFinishWithoutEnrollingAFace() {

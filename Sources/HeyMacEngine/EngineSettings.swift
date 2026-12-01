@@ -1,4 +1,5 @@
 import Foundation
+import HeyMacCore
 
 public enum MatchStrictness: String, CaseIterable, Sendable {
     case relaxed, normal, strict
@@ -48,12 +49,14 @@ public final class EngineSettings: @unchecked Sendable {
         static let lockScreenEnabled = "lockScreenEnabled"
         static let paused = "paused"
         static let lockScreenPasswordAttemptedThisEpisode = "lockScreenPasswordAttemptedThisEpisode"
+        static let lockScreenEpisodeGeneration = "lockScreenEpisodeGeneration"
+        static let lastObservedLockScreenState = "lastObservedLockScreenState"
         static let legacyLockScreenNeedsPassword = "lockScreenNeedsPassword"
         static let strictness = "matchStrictness"
         static let launchAtLogin = "launchAtLogin"
         static let preferredCameraUniqueID = "preferredCameraUniqueID"
         static let lockScreenGracePeriod = "lockScreenGracePeriod"
-        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenPasswordAttemptedThisEpisode, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
+        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenPasswordAttemptedThisEpisode, lockScreenEpisodeGeneration, lastObservedLockScreenState, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
     }
 
     private let defaults: UserDefaults
@@ -89,33 +92,53 @@ public final class EngineSettings: @unchecked Sendable {
         Self.lockScreenAttemptStateLock.withLock { defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) }
     }
 
-    /// Atomically claims the sole automatic password attempt for this lock episode,
-    /// including when an old engine is winding down as a replacement starts.
-    public func claimLockScreenPasswordAttempt() -> Bool {
+    public var lockScreenEpisodeGeneration: UInt64 {
+        Self.lockScreenAttemptStateLock.withLock { UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration))) }
+    }
+
+    /// Records confirmed lock transitions shared by overlapping engine instances.
+    /// Unknown lock state must never be recorded as either transition.
+    @discardableResult
+    public func observeLockScreenState(isLocked: Bool) -> UInt64 {
         Self.lockScreenAttemptStateLock.withLock {
-            guard !defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) else { return false }
-            defaults.set(true, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
-            return true
+            recordLockScreenState(isLocked: isLocked)
         }
+    }
+
+    private func recordLockScreenState(isLocked: Bool) -> UInt64 {
+        let previous = defaults.object(forKey: Key.lastObservedLockScreenState) as? Bool
+        if previous != isLocked {
+            let nextGeneration = max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration)) &+ 1
+            defaults.set(nextGeneration, forKey: Key.lockScreenEpisodeGeneration)
+            defaults.set(isLocked, forKey: Key.lastObservedLockScreenState)
+        }
+        if !isLocked, defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) {
+            defaults.set(false, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
+        }
+        return UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration)))
     }
 
     /// Serializes the final lock check, latch claim, and password injection against
     /// confirmed-unlock resets from another engine instance.
-    public func withLockScreenPasswordAttempt<T>(isLocked: () -> Bool?, submit: () throws -> T) throws -> T? {
+    public func withLockScreenPasswordAttempt(
+        episodeGeneration: UInt64, isLocked: () -> Bool?, isEligible: () -> Bool, submit: () throws -> Void
+    ) throws -> PasswordSubmissionResult {
         try Self.lockScreenAttemptStateLock.withLock {
-            guard isLocked() == true, !defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) else { return nil }
+            guard isLocked() == true else { return .lockEpisodeChanged }
+            let generation = UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration)))
+            guard generation == episodeGeneration else { return .lockEpisodeChanged }
+            guard isEligible() else { return .cancelled }
+            guard !defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) else { return .alreadyAttempted }
             defaults.set(true, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
-            return try submit()
+            try submit()
+            return .submitted
         }
     }
 
-    public func clearLockScreenPasswordAttemptAfterUnlock(isLocked: () -> Bool?) -> Bool {
+    public func clearLockScreenPasswordAttemptAfterUnlock(isLocked: () -> Bool?) -> UInt64? {
         Self.lockScreenAttemptStateLock.withLock {
-            guard isLocked() == false else { return false }
-            if defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) {
-                defaults.set(false, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
-            }
-            return true
+            guard isLocked() == false else { return nil }
+            return recordLockScreenState(isLocked: false)
         }
     }
 
