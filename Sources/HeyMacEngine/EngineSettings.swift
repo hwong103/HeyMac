@@ -99,9 +99,11 @@ public final class EngineSettings: @unchecked Sendable {
     /// Records confirmed lock transitions shared by overlapping engine instances.
     /// Unknown lock state must never be recorded as either transition.
     @discardableResult
-    public func observeLockScreenState(isLocked: Bool) -> UInt64 {
+    public func observeLockScreenState(isLocked: () -> Bool?) -> (isLocked: Bool?, generation: UInt64) {
         Self.lockScreenAttemptStateLock.withLock {
-            recordLockScreenState(isLocked: isLocked)
+            let lockState = isLocked()
+            if let lockState { _ = recordLockScreenState(isLocked: lockState) }
+            return (lockState, UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration))))
         }
     }
 
@@ -124,8 +126,10 @@ public final class EngineSettings: @unchecked Sendable {
         episodeGeneration: UInt64, isLocked: () -> Bool?, isEligible: () -> Bool, submit: () throws -> Void
     ) throws -> PasswordSubmissionResult {
         try Self.lockScreenAttemptStateLock.withLock {
-            guard isLocked() == true else { return .lockEpisodeChanged }
-            let generation = UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration)))
+            let lockState = isLocked()
+            guard let lockState else { return .lockStateUnknown }
+            let generation = recordLockScreenState(isLocked: lockState)
+            guard lockState else { return .lockEpisodeChanged }
             guard generation == episodeGeneration else { return .lockEpisodeChanged }
             guard isEligible() else { return .cancelled }
             guard !defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) else { return .alreadyAttempted }

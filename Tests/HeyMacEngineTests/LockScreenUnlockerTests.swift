@@ -97,6 +97,8 @@ private func makeUnlocker(
         system: system, matcher: FakeMatcher(), typist: FakeTypist(system: system, unlocks: false),
         settings: settings, recorder: EventRecorder()
     )
+    var scanTimes: [TimeInterval] = []
+    matcher.onRun = { scanTimes.append(system.slept.reduce(0, +)) }
 
     system.onWakeDisplay = {
         // Model macOS briefly confirming an unlock while the display wakes, then
@@ -113,10 +115,9 @@ private func makeUnlocker(
     // The next lock is a fresh episode: it must wait its full grace period and
     // obtain a new face match before it can submit anything.
     system.onWakeDisplay = nil
-    let sleepBeforeNextLock = system.slept.reduce(0, +)
     #expect(first.tick() == .passwordRejected)
-    let sleepDuringNextLock = system.slept.reduce(0, +) - sleepBeforeNextLock
-    #expect(sleepDuringNextLock >= 5)
+    #expect(scanTimes.count == 2)
+    #expect(scanTimes[1] - scanTimes[0] >= 5)
     #expect(typist.typed == ["hunter2"])
 }
 
@@ -129,13 +130,18 @@ private func makeUnlocker(
         $0.lockScreenGracePeriod = .fiveSeconds
     }
     let typist = FakeTypist(system: system, unlocks: false)
-    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+    let recorder = EventRecorder()
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: recorder)
     let replacement = makeUnlocker(
         system: system, matcher: FakeMatcher(), typist: FakeTypist(system: system, unlocks: false),
         settings: settings, recorder: EventRecorder()
     )
+    var scanTimes: [TimeInterval] = []
+    var simulatedUnlock = false
     matcher.onRun = {
-        matcher.onRun = nil
+        scanTimes.append(system.slept.reduce(0, +))
+        guard !simulatedUnlock else { return }
+        simulatedUnlock = true
         system.locked = false
         #expect(replacement.tick() == .notLocked)
         system.locked = true
@@ -143,9 +149,47 @@ private func makeUnlocker(
 
     #expect(unlocker.tick() == .blocked("lock episode changed"))
     #expect(typist.typed.isEmpty)
-    let sleepBeforeNextScan = system.slept.reduce(0, +)
     #expect(unlocker.tick() == .passwordRejected)
-    #expect(system.slept.reduce(0, +) - sleepBeforeNextScan >= 5)
+    #expect(scanTimes.count == 2)
+    #expect(scanTimes[1] - scanTimes[0] >= 5)
+    #expect(typist.typed == ["hunter2"])
+}
+
+@Test func activeScanRecordsUnlockBeforeImmediateRelockAndResetsGraceAndScanBudget() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = VerificationOutcome()
+    matcher.onKeepGoing = { canContinue in
+        if !canContinue { system.locked = true }
+    }
+    let typist = FakeTypist(system: system, unlocks: true)
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .fiveSeconds
+    }
+    let recorder = EventRecorder()
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: recorder)
+    var scanTimes: [TimeInterval] = []
+
+    // Capture fake elapsed time at the point the face matcher actually starts.
+    matcher.onRun = {
+        scanTimes.append(system.slept.reduce(0, +))
+        if scanTimes.count == 2 {
+            system.locked = false
+            matcher.outcome = VerificationOutcome()
+        } else if scanTimes.count == 3 {
+            matcher.outcome = matchedOutcome()
+        }
+    }
+
+    #expect(unlocker.tick() == .noMatch)
+    #expect(unlocker.tick() == .blocked("lock episode changed"))
+    #expect(typist.typed.isEmpty)
+    #expect(recorder.events.contains(.lockScreenScanEnded))
+
+    #expect(unlocker.tick() == .unlocked)
+    #expect(scanTimes.count == 3)
+    #expect(scanTimes[2] - scanTimes[1] >= 5)
     #expect(typist.typed == ["hunter2"])
 }
 
@@ -176,7 +220,8 @@ private func makeUnlocker(
         $0.lockScreenEnabled = true
         $0.lockScreenGracePeriod = .off
     }
-    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+    let recorder = EventRecorder()
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: recorder)
     var replacement: LockScreenUnlocker?
 
     system.onSleep = { _ in
@@ -191,8 +236,9 @@ private func makeUnlocker(
 
     // The replacement observes the brief confirmed unlock before the prior engine polls,
     // clears that lock episode's claim, and the immediate relock gets one new attempt.
-    #expect(unlocker.tick() == .passwordRejected)
+    #expect(unlocker.tick() == .blocked("lock episode changed"))
     #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
+    #expect(!recorder.events.contains(.lockScreenPasswordRejected))
     #expect(unlocker.tick() == .unlocked)
     #expect(typist.typed.count == 2)
 }

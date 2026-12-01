@@ -121,15 +121,17 @@ public final class LockScreenUnlocker: @unchecked Sendable {
 
     @discardableResult
     func tick() -> LockScreenTick {
-        switch environment.isLocked() {
+        let initialObservation = settings.observeLockScreenState(isLocked: environment.isLocked)
+        switch initialObservation.isLocked {
         case .some(true):
-            settings.observeLockScreenState(isLocked: true)
+            break
         case .some(false):
-            return resetEpisodeAfterConfirmedUnlock() ? .notLocked : .blocked("lock state changed")
+            synchronizeLocalEpisode(to: initialObservation.generation)
+            return .notLocked
         case .none:
             return .blocked("lock state unknown")
         }
-        let episodeGeneration = settings.lockScreenEpisodeGeneration
+        let episodeGeneration = initialObservation.generation
         synchronizeLocalEpisode(to: episodeGeneration)
         if settings.lockScreenPasswordAttemptedThisEpisode { return .alreadyAttempted }
         if stateLock.withLock({ scansThisEpisode }) >= Self.maxScansPerEpisode {
@@ -145,14 +147,21 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         if !stateLock.withLock({ gracePeriodElapsedThisEpisode }) {
             let gracePeriod = settings.lockScreenGracePeriod.seconds
             if gracePeriod > 0, !waitForGracePeriod(gracePeriod) {
-                if environment.isLocked() != true { return .notLocked }
+                let observation = observeLockState()
+                if observation.isLocked == false {
+                    synchronizeLocalEpisode(to: observation.generation)
+                    return .notLocked
+                }
                 if !environment.displayIsAwake() { return .displayAsleep }
                 return .blocked(settings.paused ? "paused" : "stopped")
             }
             stateLock.withLock { gracePeriodElapsedThisEpisode = true }
         }
         guard shouldKeepScanning else {
-            if environment.isLocked() != true { return .notLocked }
+            let observation = observeLockState()
+            synchronizeLocalEpisode(to: observation.generation)
+            if observation.isLocked == false { return .notLocked }
+            if observation.generation != episodeGeneration { return .blocked("lock episode changed") }
             if !environment.displayIsAwake() { return .displayAsleep }
             return .blocked(settings.paused ? "paused" : "stopped")
         }
@@ -199,17 +208,22 @@ public final class LockScreenUnlocker: @unchecked Sendable {
 
         guard shouldKeepScanning else {
             onEvent(.lockScreenScanEnded)
-            if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() { return .notLocked }
+            let observation = observeLockState()
+            if observation.isLocked == false {
+                synchronizeLocalEpisode(to: observation.generation)
+                return .notLocked
+            }
             return .blocked(settings.paused ? "paused" : "stopped")
         }
         let watcher = ScreensaverWatcher(
-            lockChecker: ClosureLockChecker(check: environment.isLocked), typist: typist, wakeDisplay: environment.wakeDisplay
+            lockChecker: ClosureLockChecker(check: { self.observeLockState().isLocked }),
+            typist: typist, wakeDisplay: environment.wakeDisplay
         )
         do {
             let submission = try watcher.attemptUnlock(password: password) { [self] password in
                 try self.settings.withLockScreenPasswordAttempt(
                     episodeGeneration: episodeGeneration, isLocked: self.environment.isLocked,
-                    isEligible: { self.shouldKeepScanning }
+                    isEligible: { self.canSubmitPassword }
                 ) {
                     try self.typist.typeAndReturn(password)
                 }
@@ -222,18 +236,18 @@ public final class LockScreenUnlocker: @unchecked Sendable {
             case .lockEpisodeChanged:
                 synchronizeLocalEpisode(to: settings.lockScreenEpisodeGeneration)
                 onEvent(.lockScreenScanEnded)
-                return environment.isLocked() == false ? .notLocked : .blocked("lock episode changed")
+                return .blocked("lock episode changed")
             case .lockStateUnknown:
                 onEvent(.lockScreenScanEnded)
                 return .blocked("lock state unknown")
             case .cancelled:
                 onEvent(.lockScreenScanEnded)
-                if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() { return .notLocked }
+                if sampleAndResetAfterConfirmedUnlock() { return .notLocked }
                 return .blocked(settings.paused ? "paused" : "stopped")
             }
         } catch {
             onEvent(.lockScreenScanEnded)
-            if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() { return .notLocked }
+            if sampleAndResetAfterConfirmedUnlock() { return .notLocked }
             if !environment.displayIsAwake() { return .displayAsleep }
             if !shouldKeepScanning { return .blocked(settings.paused ? "paused" : "stopped") }
             return .typingFailed("\(error)")
@@ -246,9 +260,16 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         while elapsed < Self.unlockConfirmationDelay {
             environment.sleep(Self.unlockPollInterval)
             elapsed += Self.unlockPollInterval
-            if environment.isLocked() == false, resetEpisodeAfterConfirmedUnlock() {
+            let observation = settings.observeLockScreenState(isLocked: environment.isLocked)
+            if observation.isLocked == false {
+                synchronizeLocalEpisode(to: observation.generation)
                 onEvent(.lockScreenUnlocked(summary: outcome.summary))
                 return .unlocked
+            }
+            if observation.generation != episodeGeneration {
+                synchronizeLocalEpisode(to: observation.generation)
+                onEvent(.lockScreenScanEnded)
+                return .blocked("lock episode changed")
             }
         }
         onEvent(.lockScreenPasswordRejected)
@@ -256,13 +277,22 @@ public final class LockScreenUnlocker: @unchecked Sendable {
     }
 
     private var shouldKeepScanning: Bool {
-        !isStopRequested && !settings.paused && environment.isLocked() == true && environment.displayIsAwake()
+        let observation = observeLockState()
+        return observation.isLocked == true && canSubmitPassword
     }
 
-    @discardableResult
-    private func resetEpisodeAfterConfirmedUnlock() -> Bool {
-        guard let generation = settings.clearLockScreenPasswordAttemptAfterUnlock(isLocked: environment.isLocked) else { return false }
-        synchronizeLocalEpisode(to: generation)
+    private func observeLockState() -> (isLocked: Bool?, generation: UInt64) {
+        settings.observeLockScreenState(isLocked: environment.isLocked)
+    }
+
+    private var canSubmitPassword: Bool {
+        !isStopRequested && !settings.paused && environment.displayIsAwake()
+    }
+
+    private func sampleAndResetAfterConfirmedUnlock() -> Bool {
+        let observation = observeLockState()
+        guard observation.isLocked == false else { return false }
+        synchronizeLocalEpisode(to: observation.generation)
         return true
     }
 

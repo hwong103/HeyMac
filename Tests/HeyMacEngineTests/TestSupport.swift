@@ -33,12 +33,18 @@ func matchedOutcome() -> VerificationOutcome {
 final class FakeMatcher: FaceMatching {
     var outcome = VerificationOutcome()
     var onRun: (() -> Void)?
+    var onKeepGoing: ((Bool) -> Void)?
     private(set) var callCount = 0
 
     func run(timeout: TimeInterval, requiredConsecutive: Int, waitForTurn: TimeInterval,
              keepGoing: () -> Bool) -> VerificationOutcome {
         callCount += 1
         onRun?()
+        if let onKeepGoing {
+            let canContinue = keepGoing()
+            onKeepGoing(canContinue)
+            if !canContinue { return VerificationOutcome() }
+        }
         return outcome
     }
 }

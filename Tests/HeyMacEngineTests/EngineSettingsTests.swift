@@ -9,7 +9,7 @@ import Foundation
     #expect(settings.lockScreenGracePeriod == .tenSeconds)
 
     settings.lockScreenEnabled = true
-    let generation = settings.observeLockScreenState(isLocked: true)
+    let generation = settings.observeLockScreenState(isLocked: { true }).generation
     #expect(try settings.withLockScreenPasswordAttempt(
         episodeGeneration: generation, isLocked: { true }, isEligible: { true }, submit: {}
     ) == .submitted)
@@ -67,7 +67,7 @@ import Foundation
     let first = EngineSettings(defaults: defaults)
     let second = EngineSettings(defaults: defaults)
 
-    let generation = first.observeLockScreenState(isLocked: true)
+    let generation = first.observeLockScreenState(isLocked: { true }).generation
     #expect(try first.withLockScreenPasswordAttempt(
         episodeGeneration: generation, isLocked: { true }, isEligible: { true }, submit: {}
     ) == .submitted)
@@ -78,7 +78,7 @@ import Foundation
     #expect(first.lockScreenEpisodeGeneration == generation)
     #expect(second.clearLockScreenPasswordAttemptAfterUnlock(isLocked: { false }) == generation + 1)
     #expect(first.lockScreenEpisodeGeneration == generation + 1)
-    let nextGeneration = first.observeLockScreenState(isLocked: true)
+    let nextGeneration = first.observeLockScreenState(isLocked: { true }).generation
     #expect(nextGeneration == generation + 2)
     #expect(try first.withLockScreenPasswordAttempt(
         episodeGeneration: nextGeneration, isLocked: { true }, isEligible: { true }, submit: {}
