@@ -9,6 +9,7 @@ import Foundation
     #expect(settings.lockScreenGracePeriod == .tenSeconds)
 
     settings.lockScreenEnabled = true
+    settings.lockScreenPasswordAttemptedThisEpisode = true
     settings.strictness = .strict
     settings.launchAtLogin = false
     settings.lockScreenGracePeriod = .off
@@ -17,6 +18,7 @@ import Foundation
     settings.resetAll()
     #expect(settings.setupComplete == false)
     #expect(settings.lockScreenEnabled == false)
+    #expect(settings.lockScreenPasswordAttemptedThisEpisode == false)
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
     #expect(settings.lockScreenGracePeriod == .tenSeconds)
@@ -39,9 +41,20 @@ import Foundation
     let settings = makeTestSettings { $0.lockScreenEnabled = true }
     #expect(VerificationGate.lockScreen(settings, accessibilityTrusted: true) == .allow)
     #expect(VerificationGate.lockScreen(settings, accessibilityTrusted: false) == .refuse(VerificationGate.accessibilityMissing))
+}
 
-    settings.lockScreenNeedsPassword = true
-    #expect(VerificationGate.lockScreen(settings, accessibilityTrusted: true) == .refuse(VerificationGate.passwordRejected))
+@Test func legacyPasswordRejectionFlagIsRemovedWithoutDisablingTheGate() {
+    let suiteName = "legacy-password-rejection-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+
+    defaults.set(true, forKey: "lockScreenNeedsPassword")
+    let settings = EngineSettings(defaults: defaults)
+    settings.setupComplete = true
+    settings.lockScreenEnabled = true
+
+    #expect(defaults.object(forKey: "lockScreenNeedsPassword") == nil)
+    #expect(VerificationGate.lockScreen(settings, accessibilityTrusted: true) == .allow)
 }
 
 @Test func setupCanFinishWithoutEnrollingAFace() {

@@ -9,7 +9,7 @@ struct LockScreenActivityStore {
             switch self {
             case .scanning: return "Lock Screen scanning at %@"
             case .unlocked: return "Lock Screen unlocked at %@"
-            case .passwordRejected: return "Saved password rejected at %@"
+            case .passwordRejected: return "Password attempt not confirmed at %@"
             case .noMatch: return "Face not recognized at %@"
             case .noFace: return "No face detected at %@"
             case .scanEnded: return "Lock Screen scan ended at %@"

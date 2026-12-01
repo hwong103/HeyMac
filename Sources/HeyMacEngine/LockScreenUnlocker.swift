@@ -60,8 +60,9 @@ public enum LockScreenTick: Equatable {
 
 /// While the screen is locked and the display is on, looks for the enrolled face and
 /// types the stored password — at most once per lock episode. If the screen is still
-/// locked afterwards the password is treated as wrong and auto-typing stops until the
-/// user saves it again, so a stale password can't lock the account out.
+/// locked afterwards the password attempt is treated as unconfirmed. Auto-typing remains
+/// off for that lock episode, then becomes available again after the Mac is confirmed
+/// unlocked and a future lock begins.
 public final class LockScreenUnlocker: @unchecked Sendable {
     static let unlockConfirmationDelay: TimeInterval = 5
     static let unlockPollInterval: TimeInterval = 0.15
@@ -79,7 +80,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
     private let stateLock = NSLock()
     private var running = false
     private var stopRequested = false
-    private var attemptedThisEpisode = false
+    private var attemptedThisEpisode: Bool
     private var scansThisEpisode = 0
     private var gracePeriodElapsedThisEpisode = false
     private var lastReportedProblem: String?
@@ -91,6 +92,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         self.matcher = matcher
         self.typist = typist
         self.settings = settings
+        attemptedThisEpisode = settings.lockScreenPasswordAttemptedThisEpisode
         self.environment = environment
         self.onEvent = onEvent
     }
@@ -120,14 +122,20 @@ public final class LockScreenUnlocker: @unchecked Sendable {
 
     @discardableResult
     func tick() -> LockScreenTick {
-        guard environment.isLocked() == true else {
+        switch environment.isLocked() {
+        case .some(true):
+            break
+        case .some(false):
             stateLock.withLock {
                 attemptedThisEpisode = false
                 scansThisEpisode = 0
                 gracePeriodElapsedThisEpisode = false
                 lastReportedProblem = nil
             }
+            settings.lockScreenPasswordAttemptedThisEpisode = false
             return .notLocked
+        case .none:
+            return .blocked("lock state unknown")
         }
         if stateLock.withLock({ attemptedThisEpisode }) { return .alreadyAttempted }
         if stateLock.withLock({ scansThisEpisode }) >= Self.maxScansPerEpisode {
@@ -186,6 +194,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         }
 
         stateLock.withLock { attemptedThisEpisode = true }
+        settings.lockScreenPasswordAttemptedThisEpisode = true
         let watcher = ScreensaverWatcher(
             lockChecker: ClosureLockChecker(check: environment.isLocked), typist: typist, wakeDisplay: environment.wakeDisplay
         )
@@ -208,7 +217,6 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                 return .unlocked
             }
         }
-        settings.lockScreenNeedsPassword = true
         onEvent(.lockScreenPasswordRejected)
         return .passwordRejected
     }

@@ -47,13 +47,18 @@ struct ReleaseStateTests {
         #expect(model.appStatus.label == "Active")
         #expect(model.protectionStatus.tone == .warn)
     }
-    @Test func missingAndRejectedPasswordsCannotReportLockScreenReady() throws {
-        for scenario in ["password-missing", "password-rejected"] {
-            let model = try sample(scenario)
-            #expect(model.lockStatus.tone == .warn)
-            #expect(model.protectionStatus.action == .lockScreen)
-            #expect(model.appStatus.label == "Active")
-        }
+    @Test func missingPasswordCannotReportReadyAndRejectedAttemptRemainsRecoverable() throws {
+        let missing = try sample("password-missing")
+        #expect(missing.lockStatus.tone == .warn)
+        #expect(missing.protectionStatus.action == .lockScreen)
+        #expect(missing.appStatus.label == "Active")
+
+        let rejected = try sample("password-rejected")
+        #expect(rejected.lockStatus.tone == .warn)
+        #expect(rejected.lockStatus.label == "Will retry next lock")
+        #expect(rejected.lockStatus.detail.contains("try once again on a later lock"))
+        #expect(rejected.protectionStatus.action == .lockScreen)
+        #expect(rejected.appStatus.label == "Active")
     }
     @Test func emptyAppSelectionOffersDirectPicker() throws {
         let model = try sample("empty-apps")
@@ -128,7 +133,7 @@ struct ReleaseStateTests {
             let model = try sample(scenario)
             let faceReady = model.setupComplete && model.cameraAuthorized && !model.paused && !model.busy && model.engineError == nil
             if model.lockStatus.label == "Ready" {
-                #expect(model.lockScreenEnabled && faceReady && model.accessibilityTrusted && model.hasSavedPassword && !model.lockScreenNeedsPassword, "False Lock Screen readiness: \(scenario)")
+                #expect(model.lockScreenEnabled && faceReady && model.accessibilityTrusted && model.hasSavedPassword && !model.lockScreenAttemptUnconfirmed, "False Lock Screen readiness: \(scenario)")
             }
             if model.appStatus.label == "Active" {
                 #expect(model.appLockEnabled && !model.appLockApps.isEmpty && faceReady, "False App Lock readiness: \(scenario)")

@@ -27,7 +27,10 @@ extension AppModel {
         if !lockScreenEnabled { return .init(title: "Protection is off.", detail: "Face unlock for the Lock Screen is off.", label: "Off", tone: .idle, action: .lockScreen, actionTitle: "Review Lock Screen") }
         if !setupComplete || !cameraAuthorized || startupError != nil || engineError != nil || busy { return faceStatus }
         if !accessibilityTrusted { return .init(title: "Lock Screen face unlock needs attention.", detail: "Allow Accessibility access to enter your saved password.", label: "Setup incomplete", tone: .warn, action: .lockScreen, actionTitle: "Finish Lock Screen Setup") }
-        if !hasSavedPassword || lockScreenNeedsPassword { return .init(title: "Lock Screen face unlock needs attention.", detail: lockScreenNeedsPassword ? "The saved password didn’t unlock your Mac. Update it, then try again." : "Save your Mac login password to finish setup.", label: "Needs login password", tone: .warn, action: .lockScreen, actionTitle: "Update Saved Password…") }
+        if !hasSavedPassword { return .init(title: "Lock Screen face unlock needs attention.", detail: "Save your Mac login password to finish setup.", label: "Needs login password", tone: .warn, action: .lockScreen, actionTitle: "Save Login Password…") }
+        if lockScreenAttemptUnconfirmed {
+            return .init(title: "The last password attempt wasn’t confirmed.", detail: "Face unlock will try once again on a later lock. If you changed your Mac password, update the saved password.", label: "Will retry next lock", tone: .warn, action: .lockScreen, actionTitle: "Update Saved Password…")
+        }
         if paused { return faceStatus }
         return .init(title: "Lock Screen is ready.", detail: "Face recognition is ready when you wake your Mac.", label: "Ready", tone: .good)
     }

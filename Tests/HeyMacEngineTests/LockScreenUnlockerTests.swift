@@ -24,10 +24,9 @@ private func makeUnlocker(
     #expect(unlocker.tick() == .unlocked)
     #expect(typist.typed == ["hunter2"])
     #expect(recorder.events == [.lockScreenScanning, .lockScreenUnlocked(summary: matchedOutcome().summary)])
-    #expect(settings.lockScreenNeedsPassword == false)
 }
 
-@Test func aRejectedPasswordStopsFurtherTyping() {
+@Test func anUnconfirmedPasswordOnlyBlocksItsCurrentLockAndFutureLocksCanRetry() {
     let system = FakeSystem()
     let matcher = FakeMatcher()
     matcher.outcome = matchedOutcome()
@@ -37,17 +36,32 @@ private func makeUnlocker(
     let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: recorder)
 
     #expect(unlocker.tick() == .passwordRejected)
-    #expect(settings.lockScreenNeedsPassword == true)
     #expect(recorder.events == [.lockScreenScanning, .lockScreenPasswordRejected])
+    #expect(settings.lockScreenPasswordAttemptedThisEpisode)
 
     // Same lock episode: no second attempt.
     #expect(unlocker.tick() == .alreadyAttempted)
-    // A new lock episode still refuses, because the stored password is known bad.
+
+    // An unknown state must not clear the one-attempt latch for this episode.
+    system.locked = nil
+    #expect(unlocker.tick() == .blocked("lock state unknown"))
+    system.locked = true
+    #expect(unlocker.tick() == .alreadyAttempted)
+    #expect(typist.typed.count == 1)
+
+    // Restarting the engine during the same lock episode cannot send the password again.
+    let restartedTypist = FakeTypist(system: system, unlocks: false)
+    let restarted = makeUnlocker(system: system, matcher: matcher, typist: restartedTypist, settings: settings, recorder: EventRecorder())
+    #expect(restarted.tick() == .alreadyAttempted)
+    #expect(restartedTypist.typed.isEmpty)
+
+    // Only a confirmed unlock ends the episode. The next lock gets one fresh attempt.
     system.locked = false
     #expect(unlocker.tick() == .notLocked)
+    #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
     system.locked = true
-    #expect(unlocker.tick() == .blocked(VerificationGate.passwordRejected))
-    #expect(typist.typed.count == 1)
+    #expect(unlocker.tick() == .passwordRejected)
+    #expect(typist.typed.count == 2)
 }
 
 @Test func pausedNeverTouchesTheCamera() {
@@ -100,7 +114,7 @@ private func makeUnlocker(
     let settings = makeTestSettings { $0.lockScreenEnabled = true }
     let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
 
-    #expect(unlocker.tick() == .notLocked)
+    #expect(unlocker.tick() == .blocked("lock state unknown"))
     #expect(typist.typed.isEmpty)
 }
 

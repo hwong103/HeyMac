@@ -25,7 +25,7 @@ final class AppModel {
     private(set) var setupComplete = false
     private(set) var lockScreenEnabled = false
     private(set) var paused = false
-    private(set) var lockScreenNeedsPassword = false
+    private(set) var lockScreenAttemptUnconfirmed = false
     private(set) var strictness: MatchStrictness = .normal
     private(set) var lockScreenGracePeriod: LockScreenGracePeriod = .tenSeconds
     private(set) var preferredCameraUniqueID: String?
@@ -92,7 +92,7 @@ final class AppModel {
         precondition(Self.uiSnapshotMode)
         setupComplete = true; lockScreenEnabled = true; appLockEnabled = true
         paused = false; busy = false; cameraAuthorized = true; accessibilityTrusted = true
-        lockScreenNeedsPassword = false; snapshotPasswordSaved = true
+        lockScreenAttemptUnconfirmed = false; snapshotPasswordSaved = true
         startupError = nil; engineError = nil; actionError = nil; appLockApps = apps
         for token in scenario.split(separator: "+").map(String.init) {
         switch token {
@@ -105,7 +105,7 @@ final class AppModel {
         case "accessibility-denied": accessibilityTrusted = false
         case "no-face": setupComplete = false
         case "empty-apps": appLockApps = []
-        case "password-rejected": lockScreenNeedsPassword = true
+        case "password-rejected": lockScreenAttemptUnconfirmed = true
         case "password-missing": snapshotPasswordSaved = false
         case "engine-error": engineError = "Could not start face unlock. Review face setup."
         case "apps-only": lockScreenEnabled = false; setupComplete = false
@@ -125,7 +125,7 @@ final class AppModel {
         if setupComplete {
             if !cameraAuthorized { found.append("Camera access is off") }
             if lockScreenEnabled && !accessibilityTrusted { found.append("Accessibility permission is needed to type at the lock screen") }
-            if lockScreenNeedsPassword { found.append("The stored password was rejected — save it again in Settings") }
+            if lockScreenAttemptUnconfirmed { found.append("The last password attempt wasn’t confirmed. Face unlock will try again on a later lock.") }
         }
         if let actionError { found.append(actionError) }
         return found
@@ -144,7 +144,6 @@ final class AppModel {
         setupComplete = settings.setupComplete
         lockScreenEnabled = settings.lockScreenEnabled
         paused = settings.paused
-        lockScreenNeedsPassword = settings.lockScreenNeedsPassword
         strictness = settings.strictness
         lockScreenGracePeriod = settings.lockScreenGracePeriod
         preferredCameraUniqueID = settings.preferredCameraUniqueID
@@ -158,7 +157,6 @@ final class AppModel {
         unlocksToday = activityStore.unlocksToday
         accessibilityTrusted = AXIsProcessTrusted()
         cameraAuthorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
-        lockScreenNeedsPassword = settings.lockScreenNeedsPassword
     }
 
     // MARK: - Engine
@@ -190,16 +188,18 @@ final class AppModel {
     func handle(_ event: EngineEvent) {
         switch event {
         case .lockScreenScanning:
+            lockScreenAttemptUnconfirmed = false
             activityStore.recordEvent(.scanning)
             lastEvent = activityStore.lastEvent
         case .lockScreenUnlocked:
+            lockScreenAttemptUnconfirmed = false
             activityStore.recordEvent(.unlocked)
             lastEvent = activityStore.lastEvent
             countUnlock()
         case .lockScreenPasswordRejected:
             activityStore.recordEvent(.passwordRejected)
             lastEvent = activityStore.lastEvent
-            lockScreenNeedsPassword = true
+            lockScreenAttemptUnconfirmed = true
         case .lockScreenNoMatch:
             activityStore.recordEvent(.noMatch)
             lastEvent = activityStore.lastEvent
@@ -391,7 +391,7 @@ final class AppModel {
         guard let runtime else { return L10n.text("Face models are not loaded") }
         do {
             try runtime.saveLoginPassword(password)
-            settings.lockScreenNeedsPassword = false
+            lockScreenAttemptUnconfirmed = false
             reloadSettings()
             log.write("stored login password updated")
             return nil
@@ -409,7 +409,7 @@ final class AppModel {
                 try runtime.removeAllData()
                 settings.setupComplete = false
                 settings.lockScreenEnabled = false
-                settings.lockScreenNeedsPassword = false
+                lockScreenAttemptUnconfirmed = false
                 reloadSettings()
                 refreshSystemState()
                 log.write("face data and saved login password removed; App Lock settings retained")

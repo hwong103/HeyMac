@@ -45,18 +45,20 @@ public final class EngineSettings: @unchecked Sendable {
         static let setupComplete = "setupComplete"
         static let lockScreenEnabled = "lockScreenEnabled"
         static let paused = "paused"
-        static let lockScreenNeedsPassword = "lockScreenNeedsPassword"
+        static let lockScreenPasswordAttemptedThisEpisode = "lockScreenPasswordAttemptedThisEpisode"
+        static let legacyLockScreenNeedsPassword = "lockScreenNeedsPassword"
         static let strictness = "matchStrictness"
         static let launchAtLogin = "launchAtLogin"
         static let preferredCameraUniqueID = "preferredCameraUniqueID"
         static let lockScreenGracePeriod = "lockScreenGracePeriod"
-        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenNeedsPassword, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
+        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenPasswordAttemptedThisEpisode, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
     }
 
     private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        defaults.removeObject(forKey: Key.legacyLockScreenNeedsPassword)
     }
 
     public var onboardingComplete: Bool {
@@ -79,11 +81,11 @@ public final class EngineSettings: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.paused) }
     }
 
-    /// Set when a typed password left the screen locked; auto-typing stays off until the
-    /// user saves the password again.
-    public var lockScreenNeedsPassword: Bool {
-        get { defaults.bool(forKey: Key.lockScreenNeedsPassword) }
-        set { defaults.set(newValue, forKey: Key.lockScreenNeedsPassword) }
+    /// Persists the once-per-lock safety latch across Hey Mac restarts. The unlocker clears
+    /// it only after macOS confirms that this lock episode ended.
+    public var lockScreenPasswordAttemptedThisEpisode: Bool {
+        get { defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) }
+        set { defaults.set(newValue, forKey: Key.lockScreenPasswordAttemptedThisEpisode) }
     }
 
     /// Time to wait after a lock is detected before starting a face scan. Older installs
