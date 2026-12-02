@@ -89,6 +89,27 @@ import Foundation
     ) == .submitted)
 }
 
+@Test func lockEpisodeStartPersistsAcrossObserversAndResetsAfterUnlock() {
+    let suiteName = "lock-episode-start-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let first = EngineSettings(defaults: defaults)
+    let second = EngineSettings(defaults: defaults)
+    let startedAt: UInt64 = 1_000_000_000_000
+
+    let initial = first.observeLockScreenState(isLocked: { true }, nowNanoseconds: { startedAt })
+    let stillLocked = second.observeLockScreenState(isLocked: { true }, nowNanoseconds: { startedAt + 20_000_000_000 })
+    #expect(initial.lockStartedAtNanoseconds == startedAt)
+    #expect(stillLocked.lockStartedAtNanoseconds == startedAt)
+
+    let unlocked = second.observeLockScreenState(isLocked: { false }, nowNanoseconds: { startedAt + 21_000_000_000 })
+    #expect(unlocked.lockStartedAtNanoseconds == nil)
+
+    let nextLockTime = startedAt + 30_000_000_000
+    let nextLock = first.observeLockScreenState(isLocked: { true }, nowNanoseconds: { nextLockTime })
+    #expect(nextLock.lockStartedAtNanoseconds == nextLockTime)
+}
+
 @Test func setupCanFinishWithoutEnrollingAFace() {
     let settings = EngineSettings(defaults: UserDefaults(suiteName: "setup-plan-\(UUID().uuidString)")!)
     #expect(!settings.onboardingComplete)
