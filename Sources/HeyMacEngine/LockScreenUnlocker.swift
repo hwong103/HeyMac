@@ -11,10 +11,12 @@ public struct LockScreenEnvironment {
     public var loadPassword: () throws -> String
     public var wakeDisplay: () -> Void
     public var sleep: (TimeInterval) -> Void
+    public var now: () -> Date
 
     public init(
         isLocked: @escaping () -> Bool?, displayIsAwake: @escaping () -> Bool, accessibilityTrusted: @escaping () -> Bool,
-        loadPassword: @escaping () throws -> String, wakeDisplay: @escaping () -> Void, sleep: @escaping (TimeInterval) -> Void
+        loadPassword: @escaping () throws -> String, wakeDisplay: @escaping () -> Void,
+        sleep: @escaping (TimeInterval) -> Void, now: @escaping () -> Date = Date.init
     ) {
         self.isLocked = isLocked
         self.displayIsAwake = displayIsAwake
@@ -22,6 +24,7 @@ public struct LockScreenEnvironment {
         self.loadPassword = loadPassword
         self.wakeDisplay = wakeDisplay
         self.sleep = sleep
+        self.now = now
     }
 
     public static func live(store: SecureStore) -> LockScreenEnvironment {
@@ -121,7 +124,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
 
     @discardableResult
     func tick() -> LockScreenTick {
-        let initialObservation = settings.observeLockScreenState(isLocked: environment.isLocked)
+        let initialObservation = settings.observeLockScreenState(isLocked: environment.isLocked, now: environment.now)
         switch initialObservation.isLocked {
         case .some(true):
             break
@@ -146,7 +149,11 @@ public final class LockScreenUnlocker: @unchecked Sendable {
 
         if !stateLock.withLock({ gracePeriodElapsedThisEpisode }) {
             let gracePeriod = settings.lockScreenGracePeriod.seconds
-            if gracePeriod > 0, !waitForGracePeriod(gracePeriod) {
+            let elapsedSinceLock = initialObservation.lockedAt.map {
+                environment.now().timeIntervalSince($0)
+            } ?? 0
+            let remainingGrace = max(0, gracePeriod - elapsedSinceLock)
+            if remainingGrace > 0, !waitForGracePeriod(remainingGrace) {
                 let observation = observeLockState()
                 if observation.isLocked == false {
                     synchronizeLocalEpisode(to: observation.generation)
@@ -223,6 +230,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
             let submission = try watcher.attemptUnlock(password: password) { [self] password in
                 try self.settings.withLockScreenPasswordAttempt(
                     episodeGeneration: episodeGeneration, isLocked: self.environment.isLocked,
+                    now: self.environment.now,
                     isEligible: { self.canSubmitPassword }
                 ) {
                     try self.typist.typeAndReturn(password)
@@ -260,7 +268,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         while elapsed < Self.unlockConfirmationDelay {
             environment.sleep(Self.unlockPollInterval)
             elapsed += Self.unlockPollInterval
-            let observation = settings.observeLockScreenState(isLocked: environment.isLocked)
+            let observation = settings.observeLockScreenState(isLocked: environment.isLocked, now: environment.now)
             if observation.isLocked == false {
                 synchronizeLocalEpisode(to: observation.generation)
                 onEvent(.lockScreenUnlocked(summary: outcome.summary))
@@ -282,7 +290,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
     }
 
     private func observeLockState() -> LockScreenObservation {
-        settings.observeLockScreenState(isLocked: environment.isLocked)
+        settings.observeLockScreenState(isLocked: environment.isLocked, now: environment.now)
     }
 
     private var canSubmitPassword: Bool {

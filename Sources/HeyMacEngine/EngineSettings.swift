@@ -5,11 +5,13 @@ public struct LockScreenObservation: Equatable, Sendable {
     public let isLocked: Bool?
     public let generation: UInt64
     public let attemptWasClaimed: Bool
+    public let lockedAt: Date?
 
-    public init(isLocked: Bool?, generation: UInt64, attemptWasClaimed: Bool) {
+    public init(isLocked: Bool?, generation: UInt64, attemptWasClaimed: Bool, lockedAt: Date? = nil) {
         self.isLocked = isLocked
         self.generation = generation
         self.attemptWasClaimed = attemptWasClaimed
+        self.lockedAt = lockedAt
     }
 }
 
@@ -63,12 +65,13 @@ public final class EngineSettings: @unchecked Sendable {
         static let lockScreenPasswordAttemptedThisEpisode = "lockScreenPasswordAttemptedThisEpisode"
         static let lockScreenEpisodeGeneration = "lockScreenEpisodeGeneration"
         static let lastObservedLockScreenState = "lastObservedLockScreenState"
+        static let lockScreenEpisodeStartedAt = "lockScreenEpisodeStartedAt"
         static let legacyLockScreenNeedsPassword = "lockScreenNeedsPassword"
         static let strictness = "matchStrictness"
         static let launchAtLogin = "launchAtLogin"
         static let preferredCameraUniqueID = "preferredCameraUniqueID"
         static let lockScreenGracePeriod = "lockScreenGracePeriod"
-        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenPasswordAttemptedThisEpisode, lockScreenEpisodeGeneration, lastObservedLockScreenState, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
+        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenPasswordAttemptedThisEpisode, lockScreenEpisodeGeneration, lastObservedLockScreenState, lockScreenEpisodeStartedAt, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
     }
 
     private let defaults: UserDefaults
@@ -111,25 +114,34 @@ public final class EngineSettings: @unchecked Sendable {
     /// Records confirmed lock transitions shared by overlapping engine instances.
     /// Unknown lock state must never be recorded as either transition.
     @discardableResult
-    public func observeLockScreenState(isLocked: () -> Bool?) -> LockScreenObservation {
+    public func observeLockScreenState(isLocked: () -> Bool?, now: () -> Date = Date.init) -> LockScreenObservation {
         Self.lockScreenAttemptStateLock.withLock {
             let lockState = isLocked()
-            if let lockState { _ = recordLockScreenState(isLocked: lockState) }
+            if let lockState { _ = recordLockScreenState(isLocked: lockState, now: now()) }
+            let lockedAtSeconds = defaults.object(forKey: Key.lockScreenEpisodeStartedAt) as? TimeInterval
             return LockScreenObservation(
                 isLocked: lockState,
                 generation: UInt64(max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration))),
-                attemptWasClaimed: defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode)
+                attemptWasClaimed: defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode),
+                lockedAt: lockedAtSeconds.map { Date(timeIntervalSince1970: $0) }
             )
         }
     }
 
-    private func recordLockScreenState(isLocked: Bool) -> UInt64 {
+    private func recordLockScreenState(isLocked: Bool, now: Date) -> UInt64 {
         let previous = defaults.object(forKey: Key.lastObservedLockScreenState) as? Bool
         if previous != isLocked {
             let nextGeneration = max(0, defaults.integer(forKey: Key.lockScreenEpisodeGeneration)) &+ 1
             defaults.set(nextGeneration, forKey: Key.lockScreenEpisodeGeneration)
             defaults.set(isLocked, forKey: Key.lastObservedLockScreenState)
+            if isLocked {
+                defaults.set(now.timeIntervalSince1970, forKey: Key.lockScreenEpisodeStartedAt)
+            }
+        } else if isLocked, defaults.object(forKey: Key.lockScreenEpisodeStartedAt) == nil {
+            // Migrate an already-locked install that predates persisted episode times.
+            defaults.set(now.timeIntervalSince1970, forKey: Key.lockScreenEpisodeStartedAt)
         }
+        if !isLocked { defaults.removeObject(forKey: Key.lockScreenEpisodeStartedAt) }
         if !isLocked, defaults.bool(forKey: Key.lockScreenPasswordAttemptedThisEpisode) {
             defaults.set(false, forKey: Key.lockScreenPasswordAttemptedThisEpisode)
         }
@@ -139,12 +151,13 @@ public final class EngineSettings: @unchecked Sendable {
     /// Serializes the final lock check, latch claim, and password injection against
     /// confirmed-unlock resets from another engine instance.
     public func withLockScreenPasswordAttempt(
-        episodeGeneration: UInt64, isLocked: () -> Bool?, isEligible: () -> Bool, submit: () throws -> Void
+        episodeGeneration: UInt64, isLocked: () -> Bool?, now: () -> Date = Date.init,
+        isEligible: () -> Bool, submit: () throws -> Void
     ) throws -> PasswordSubmissionResult {
         try Self.lockScreenAttemptStateLock.withLock {
             let lockState = isLocked()
             guard let lockState else { return .lockStateUnknown }
-            let generation = recordLockScreenState(isLocked: lockState)
+            let generation = recordLockScreenState(isLocked: lockState, now: now())
             guard lockState else { return .lockEpisodeChanged }
             guard generation == episodeGeneration else { return .lockEpisodeChanged }
             guard isEligible() else { return .cancelled }
