@@ -95,19 +95,19 @@ import Foundation
     defer { defaults.removePersistentDomain(forName: suiteName) }
     let first = EngineSettings(defaults: defaults)
     let second = EngineSettings(defaults: defaults)
-    let startedAt = Date(timeIntervalSince1970: 1_000)
+    let startedAt: UInt64 = 1_000_000_000_000
 
-    let initial = first.observeLockScreenState(isLocked: { true }, now: { startedAt })
-    let stillLocked = second.observeLockScreenState(isLocked: { true }, now: { startedAt.addingTimeInterval(20) })
-    #expect(initial.lockedAt == startedAt)
-    #expect(stillLocked.lockedAt == startedAt)
+    let initial = first.observeLockScreenState(isLocked: { true }, nowNanoseconds: { startedAt })
+    let stillLocked = second.observeLockScreenState(isLocked: { true }, nowNanoseconds: { startedAt + 20_000_000_000 })
+    #expect(initial.lockStartedAtNanoseconds == startedAt)
+    #expect(stillLocked.lockStartedAtNanoseconds == startedAt)
 
-    let unlocked = second.observeLockScreenState(isLocked: { false }, now: { startedAt.addingTimeInterval(21) })
-    #expect(unlocked.lockedAt == nil)
+    let unlocked = second.observeLockScreenState(isLocked: { false }, nowNanoseconds: { startedAt + 21_000_000_000 })
+    #expect(unlocked.lockStartedAtNanoseconds == nil)
 
-    let nextLockTime = startedAt.addingTimeInterval(30)
-    let nextLock = first.observeLockScreenState(isLocked: { true }, now: { nextLockTime })
-    #expect(nextLock.lockedAt == nextLockTime)
+    let nextLockTime = startedAt + 30_000_000_000
+    let nextLock = first.observeLockScreenState(isLocked: { true }, nowNanoseconds: { nextLockTime })
+    #expect(nextLock.lockStartedAtNanoseconds == nextLockTime)
 }
 
 @Test func setupCanFinishWithoutEnrollingAFace() {

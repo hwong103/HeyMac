@@ -339,7 +339,7 @@ private struct ThrowingTypist: PasswordTyping {
     let unlocker = makeUnlocker(system: system, matcher: matcher, typist: FakeTypist(system: system, unlocks: false), settings: settings, recorder: EventRecorder())
 
     #expect(unlocker.tick() == .displayAsleep)
-    system.now.addTimeInterval(LockScreenGracePeriod.tenSeconds.seconds + 2)
+    system.nowNanoseconds += UInt64((LockScreenGracePeriod.tenSeconds.seconds + 2) * 1_000_000_000)
     system.displayAwake = true
 
     #expect(unlocker.tick() == .noMatch)
@@ -349,24 +349,49 @@ private struct ThrowingTypist: PasswordTyping {
 @Test func gracePeriodKeepsRemainingDelayAfterEarlyWake() {
     let system = FakeSystem()
     system.displayAwake = false
-    let lockStartedAt = system.now
+    let lockStartedAt = system.nowNanoseconds
     let matcher = FakeMatcher()
-    var timeAtMatcher: Date?
+    var timeAtMatcher: UInt64?
     var sleptAtMatcher: TimeInterval?
     matcher.onRun = {
-        timeAtMatcher = system.now
+        timeAtMatcher = system.nowNanoseconds
         sleptAtMatcher = system.slept.reduce(0, +)
     }
     let settings = makeTestSettings { $0.lockScreenEnabled = true }
     let unlocker = makeUnlocker(system: system, matcher: matcher, typist: FakeTypist(system: system, unlocks: false), settings: settings, recorder: EventRecorder())
 
     #expect(unlocker.tick() == .displayAsleep)
-    system.now.addTimeInterval(4)
+    system.nowNanoseconds += 4_000_000_000
     system.displayAwake = true
 
     #expect(unlocker.tick() == .noMatch)
     #expect(sleptAtMatcher == 6)
-    #expect(timeAtMatcher?.timeIntervalSince(lockStartedAt) == 10)
+    #expect(timeAtMatcher.map { $0 - lockStartedAt } == 10_000_000_000)
+}
+
+@Test func gracePeriodCountsSuspensionDuringActiveGraceWait() {
+    let system = FakeSystem()
+    let lockStartedAt = system.nowNanoseconds
+    let matcher = FakeMatcher()
+    var timeAtMatcher: UInt64?
+    var sleptAtMatcher: TimeInterval?
+    matcher.onRun = {
+        timeAtMatcher = system.nowNanoseconds
+        sleptAtMatcher = system.slept.reduce(0, +)
+    }
+    let settings = makeTestSettings { $0.lockScreenEnabled = true }
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: FakeTypist(system: system, unlocks: false), settings: settings, recorder: EventRecorder())
+    var simulatedSuspension = false
+    system.onSleep = { _ in
+        guard !simulatedSuspension else { return }
+        simulatedSuspension = true
+        system.nowNanoseconds += 12_000_000_000
+    }
+
+    #expect(unlocker.tick() == .noMatch)
+    #expect(simulatedSuspension)
+    #expect(sleptAtMatcher == LockScreenUnlocker.pollInterval)
+    #expect(timeAtMatcher.map { $0 - lockStartedAt } == 12_250_000_000)
 }
 
 @Test func unlockingDuringGracePeriodDoesNotStartCameraScan() {

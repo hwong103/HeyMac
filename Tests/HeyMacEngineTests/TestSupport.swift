@@ -53,7 +53,7 @@ final class FakeMatcher: FaceMatching {
 final class FakeSystem {
     var locked: Bool? = true
     var displayAwake = true
-    var now = Date(timeIntervalSince1970: 1_000)
+    var nowNanoseconds: UInt64 = 1_000_000_000_000
     var accessibilityTrusted = true
     var password = "hunter2"
     var passwordError: Error?
@@ -73,10 +73,10 @@ final class FakeSystem {
             wakeDisplay: { self.onWakeDisplay?() },
             sleep: {
                 self.slept.append($0)
-                self.now.addTimeInterval($0)
+                self.nowNanoseconds &+= UInt64($0 * 1_000_000_000)
                 self.onSleep?($0)
             },
-            now: { self.now }
+            nowNanoseconds: { self.nowNanoseconds }
         )
     }
 }
