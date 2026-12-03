@@ -357,20 +357,21 @@ private struct LockScreenPane: View {
                 switchRow("Only unlock on selected Wi-Fi", chip: nil,
                           isOn: Binding(get: { model.lockScreenWiFiRestrictionEnabled }, set: { model.setLockScreenWiFiRestrictionEnabled($0) }))
                 if model.lockScreenWiFiRestrictionEnabled {
+                    let displayedNetwork = model.currentWiFiNetwork
                     RowDivider()
                     FormRow(title: "Current Wi-Fi", caption: model.wifiLocationAuthorized && model.wifiLocationServicesEnabled
-                            ? (model.currentWiFiNetwork?.name ?? "No Wi-Fi network is available.")
+                            ? (displayedNetwork?.name ?? "No Wi-Fi network is available.")
                             : ((model.wifiLocationDenied || !model.wifiLocationServicesEnabled) ? "Location access is off." : "Allow Location Services to read the network name.")) {
                         if !model.wifiLocationAuthorized || !model.wifiLocationServicesEnabled {
                             Button(model.wifiLocationDenied || !model.wifiLocationServicesEnabled ? "Open Location Settings…" : "Allow Location Access…") {
-                                model.allowCurrentWiFiNetwork(expectedNetwork: model.currentWiFiNetwork)
+                                model.allowCurrentWiFiNetwork(expectedNetwork: displayedNetwork)
                             }.buttonStyle(PillButtonStyle(kind: .secondary))
                         } else {
                             Button("Allow This Network") {
-                                model.allowCurrentWiFiNetwork(expectedNetwork: model.currentWiFiNetwork)
+                                model.allowCurrentWiFiNetwork(expectedNetwork: displayedNetwork)
                             }
                             .buttonStyle(PillButtonStyle(kind: .secondary))
-                            .disabled(model.currentWiFiNetwork == nil)
+                            .disabled(displayedNetwork == nil)
                         }
                     }
                     if !model.allowedLockScreenWiFiNetworks.isEmpty {
