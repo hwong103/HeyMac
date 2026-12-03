@@ -7,6 +7,8 @@ import Foundation
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
     #expect(settings.lockScreenGracePeriod == .tenSeconds)
+    #expect(!settings.lockScreenWiFiRestrictionEnabled)
+    #expect(settings.allowedLockScreenWiFiSSIDs.isEmpty)
 
     settings.lockScreenEnabled = true
     let generation = settings.observeLockScreenState(isLocked: { true }).generation
@@ -16,6 +18,8 @@ import Foundation
     settings.strictness = .strict
     settings.launchAtLogin = false
     settings.lockScreenGracePeriod = .off
+    settings.lockScreenWiFiRestrictionEnabled = true
+    settings.allowedLockScreenWiFiSSIDs = ["Home", "Guest", "Home"]
     #expect(settings.strictness.threshold == 0.6)
 
     settings.resetAll()
@@ -25,6 +29,23 @@ import Foundation
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
     #expect(settings.lockScreenGracePeriod == .tenSeconds)
+    #expect(!settings.lockScreenWiFiRestrictionEnabled)
+    #expect(settings.allowedLockScreenWiFiSSIDs.isEmpty)
+}
+
+@Test func lockScreenWiFiPolicyFailsClosedAndUsesExactAllowedNames() {
+    let settings = makeTestSettings()
+    #expect(settings.isLockScreenWiFiAllowed(currentSSID: nil)) // Restriction is opt-in.
+
+    settings.lockScreenWiFiRestrictionEnabled = true
+    #expect(!settings.isLockScreenWiFiAllowed(currentSSID: "Home")) // Empty allow-list.
+    settings.allowedLockScreenWiFiSSIDs = ["Home"]
+    #expect(settings.isLockScreenWiFiAllowed(currentSSID: "Home"))
+    #expect(!settings.isLockScreenWiFiAllowed(currentSSID: "Office"))
+    #expect(!settings.isLockScreenWiFiAllowed(currentSSID: nil))
+    #expect(!settings.isLockScreenWiFiAllowed(currentSSID: "home"))
+    settings.allowedLockScreenWiFiSSIDs = ["Café"]
+    #expect(!settings.isLockScreenWiFiAllowed(currentSSID: "Cafe\u{301}"))
 }
 
 @Test func strictnessThresholdsAreOrdered() {

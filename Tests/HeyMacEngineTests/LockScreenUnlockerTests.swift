@@ -26,6 +26,81 @@ private func makeUnlocker(
     #expect(recorder.events == [.lockScreenScanning, .lockScreenUnlocked(summary: matchedOutcome().summary)])
 }
 
+@Test func disallowedOrUnknownWiFiPreventsCameraScan() {
+    for ssid in [Optional("Office"), nil] {
+        let system = FakeSystem()
+        system.wifiSSID = ssid
+        let matcher = FakeMatcher()
+        matcher.outcome = matchedOutcome()
+        let settings = makeTestSettings {
+            $0.lockScreenEnabled = true
+            $0.lockScreenGracePeriod = .off
+            $0.lockScreenWiFiRestrictionEnabled = true
+            $0.allowedLockScreenWiFiSSIDs = ["Home"]
+        }
+        let typist = FakeTypist(system: system, unlocks: true)
+        let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+
+        #expect(unlocker.tick() == .blocked("Wi-Fi network is not allowed or unavailable"))
+        #expect(matcher.callCount == 0)
+        #expect(typist.typed.isEmpty)
+    }
+}
+
+@Test func networkChangeDuringScanCancelsBeforePasswordTyping() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    matcher.onKeepGoing = { _ in system.wifiSSID = "Office" }
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+        $0.lockScreenWiFiRestrictionEnabled = true
+        $0.allowedLockScreenWiFiSSIDs = ["Home"]
+    }
+    let typist = FakeTypist(system: system, unlocks: true)
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+
+    #expect(unlocker.tick() == .blocked("Wi-Fi network is not allowed or unavailable"))
+    #expect(typist.typed.isEmpty)
+}
+
+@Test func networkChangeDuringTypingStopsFurtherPasswordCharacters() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+        $0.lockScreenWiFiRestrictionEnabled = true
+        $0.allowedLockScreenWiFiSSIDs = ["Home"]
+    }
+    let typist = WiFiChangeDuringTypingTypist(system: system)
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+
+    #expect(unlocker.tick() == .blocked("Wi-Fi network is not allowed or unavailable"))
+    #expect(typist.emitted == ["h"])
+    #expect(settings.lockScreenPasswordAttemptedThisEpisode)
+}
+
+private final class WiFiChangeDuringTypingTypist: PasswordTyping {
+    private let system: FakeSystem
+    private(set) var emitted: [String] = []
+
+    init(system: FakeSystem) { self.system = system }
+
+    func typeAndReturn(_ text: String, shouldContinue: () -> Bool) throws -> Bool {
+        for character in text {
+            guard shouldContinue() else { return false }
+            emitted.append(String(character))
+            system.wifiSSID = "Office"
+        }
+        guard shouldContinue() else { return false }
+        emitted.append("<return>")
+        return true
+    }
+}
+
 @Test func touchIDUnlockDuringTypingCancelsThePasswordRemainderAndReturn() {
     let system = FakeSystem()
     let matcher = FakeMatcher()

@@ -13,12 +13,14 @@ public struct LockScreenEnvironment {
     public var wakeDisplay: () -> Void
     public var sleep: (TimeInterval) -> Void
     public var nowNanoseconds: () -> UInt64
+    public var currentWiFiSSID: () -> String?
 
     public init(
         isLocked: @escaping () -> Bool?, displayIsAwake: @escaping () -> Bool, accessibilityTrusted: @escaping () -> Bool,
         loadPassword: @escaping () throws -> String, wakeDisplay: @escaping () -> Void,
         sleep: @escaping (TimeInterval) -> Void,
-        nowNanoseconds: @escaping () -> UInt64 = { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) }
+        nowNanoseconds: @escaping () -> UInt64 = { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) },
+        currentWiFiSSID: @escaping () -> String? = { WiFiNetworkAccess.currentSSID() }
     ) {
         self.isLocked = isLocked
         self.displayIsAwake = displayIsAwake
@@ -27,6 +29,7 @@ public struct LockScreenEnvironment {
         self.wakeDisplay = wakeDisplay
         self.sleep = sleep
         self.nowNanoseconds = nowNanoseconds
+        self.currentWiFiSSID = currentWiFiSSID
     }
 
     public static func live(store: SecureStore) -> LockScreenEnvironment {
@@ -76,6 +79,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
     static let noFaceCooldown: TimeInterval = 1
     static let scanWindow: TimeInterval = 6
     static let maxScansPerEpisode = 2
+    private static let wifiRestrictionBlockReason = "Wi-Fi network is not allowed or unavailable"
 
     private let matcher: FaceMatching
     private let typist: PasswordTyping
@@ -148,6 +152,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
             return reason == VerificationGate.accessibilityMissing ? report(reason) : .blocked(reason)
         }
         guard environment.displayIsAwake() else { return .displayAsleep }
+        guard isCurrentWiFiAllowed else { return .blocked(Self.wifiRestrictionBlockReason) }
 
         if !stateLock.withLock({ gracePeriodElapsedThisEpisode }) {
             let gracePeriod = settings.lockScreenGracePeriod.seconds
@@ -165,6 +170,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                     return .blocked("lock episode changed")
                 }
                 if !environment.displayIsAwake() { return .displayAsleep }
+                if !isCurrentWiFiAllowed { return .blocked(Self.wifiRestrictionBlockReason) }
                 return .blocked(settings.paused ? "paused" : "stopped")
             }
             stateLock.withLock { gracePeriodElapsedThisEpisode = true }
@@ -175,6 +181,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
             if observation.isLocked == false { return .notLocked }
             if observation.generation != episodeGeneration { return .blocked("lock episode changed") }
             if !environment.displayIsAwake() { return .displayAsleep }
+            if !isCurrentWiFiAllowed { return .blocked(Self.wifiRestrictionBlockReason) }
             return .blocked(settings.paused ? "paused" : "stopped")
         }
         guard settings.lockScreenEpisodeGeneration == episodeGeneration else {
@@ -206,6 +213,10 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                 onEvent(.lockScreenScanEnded)
                 return report(failure)
             }
+            if !isCurrentWiFiAllowed {
+                onEvent(.lockScreenScanEnded)
+                return .blocked(Self.wifiRestrictionBlockReason)
+            }
             if !shouldKeepScanning {
                 onEvent(.lockScreenScanEnded)
             } else if outcome.mismatched {
@@ -225,7 +236,8 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                 synchronizeLocalEpisode(to: observation.generation)
                 return .notLocked
             }
-            return .blocked(settings.paused ? "paused" : "stopped")
+            return isCurrentWiFiAllowed ? .blocked(settings.paused ? "paused" : "stopped")
+                : .blocked(Self.wifiRestrictionBlockReason)
         }
         let watcher = ScreensaverWatcher(
             lockChecker: ClosureLockChecker(check: { self.observeLockState().isLocked }),
@@ -237,7 +249,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                 let submission = try self.settings.withLockScreenPasswordAttempt(
                     episodeGeneration: episodeGeneration, isLocked: self.environment.isLocked,
                     nowNanoseconds: self.environment.nowNanoseconds,
-                    isEligible: { self.canSubmitPassword }
+                    isEligible: { self.canSubmitPassword && self.isCurrentWiFiAllowed }
                 ) {
                     typingCompleted = try self.typist.typeAndReturn(password, shouldContinue: {
                         self.shouldContinuePasswordTyping(for: episodeGeneration)
@@ -271,13 +283,17 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                     return .blocked("lock episode changed")
                 }
                 if !environment.displayIsAwake() { return .displayAsleep }
-                return .blocked(settings.paused ? "paused" : "stopped")
+                return isCurrentWiFiAllowed ? .blocked(settings.paused ? "paused" : "stopped")
+                    : .blocked(Self.wifiRestrictionBlockReason)
             }
         } catch {
             onEvent(.lockScreenScanEnded)
             if sampleAndResetAfterConfirmedUnlock() { return .notLocked }
             if !environment.displayIsAwake() { return .displayAsleep }
-            if !shouldKeepScanning { return .blocked(settings.paused ? "paused" : "stopped") }
+            if !shouldKeepScanning {
+                return isCurrentWiFiAllowed ? .blocked(settings.paused ? "paused" : "stopped")
+                    : .blocked(Self.wifiRestrictionBlockReason)
+            }
             return .typingFailed("\(error)")
         }
 
@@ -306,7 +322,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
 
     private var shouldKeepScanning: Bool {
         let observation = observeLockState()
-        return observation.isLocked == true && canSubmitPassword
+        return observation.isLocked == true && canSubmitPassword && isCurrentWiFiAllowed
     }
 
     private func observeLockState() -> LockScreenObservation {
@@ -315,6 +331,11 @@ public final class LockScreenUnlocker: @unchecked Sendable {
 
     private var canSubmitPassword: Bool {
         !isStopRequested && !settings.paused && environment.displayIsAwake()
+    }
+
+    private var isCurrentWiFiAllowed: Bool {
+        guard settings.lockScreenWiFiRestrictionEnabled else { return true }
+        return settings.isLockScreenWiFiAllowed(currentSSID: environment.currentWiFiSSID())
     }
 
     private func sampleAndResetAfterConfirmedUnlock() -> Bool {
@@ -330,7 +351,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
             synchronizeLocalEpisode(to: observation.generation)
             return false
         }
-        return canSubmitPassword
+        return canSubmitPassword && isCurrentWiFiAllowed
     }
 
     private func synchronizeLocalEpisode(to generation: UInt64) {

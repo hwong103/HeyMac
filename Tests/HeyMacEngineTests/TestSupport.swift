@@ -55,6 +55,7 @@ final class FakeSystem {
     var displayAwake = true
     var nowNanoseconds: UInt64 = 1_000_000_000_000
     var accessibilityTrusted = true
+    var wifiSSID: String? = "Home"
     var password = "hunter2"
     var passwordError: Error?
     var onSleep: ((TimeInterval) -> Void)?
@@ -76,7 +77,8 @@ final class FakeSystem {
                 self.nowNanoseconds &+= UInt64($0 * 1_000_000_000)
                 self.onSleep?($0)
             },
-            nowNanoseconds: { self.nowNanoseconds }
+            nowNanoseconds: { self.nowNanoseconds },
+            currentWiFiSSID: { self.wifiSSID }
         )
     }
 }

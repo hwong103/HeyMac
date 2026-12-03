@@ -352,6 +352,41 @@ private struct LockScreenPane: View {
             }
         }
 
+        PaneSection(header: "Wi-Fi restriction", footnote: "Face unlock runs only on saved Wi-Fi names while this is on. SSID names can be copied, so this reduces exposure but is not strong authentication. macOS Location Services access is required to read the current network name.") {
+            SettingsCard {
+                switchRow("Only unlock on selected Wi-Fi", chip: nil,
+                          isOn: Binding(get: { model.lockScreenWiFiRestrictionEnabled }, set: { model.setLockScreenWiFiRestrictionEnabled($0) }))
+                RowDivider()
+                FormRow(title: "Current Wi-Fi", caption: model.wifiLocationAuthorized
+                        ? (model.currentWiFiSSID ?? "No Wi-Fi network is available.")
+                        : (model.wifiLocationDenied ? "Location access is off." : "Allow Location Services to read the network name.")) {
+                    if !model.wifiLocationAuthorized {
+                        Button(model.wifiLocationDenied ? "Open Location Settings…" : "Allow Location Access…") {
+                            model.allowCurrentWiFiNetwork()
+                        }.buttonStyle(PillButtonStyle(kind: .secondary))
+                    } else {
+                        Button("Allow This Network") { model.allowCurrentWiFiNetwork() }
+                            .buttonStyle(PillButtonStyle(kind: .secondary))
+                            .disabled(model.currentWiFiSSID == nil || model.currentWiFiSSID?.isEmpty == true)
+                    }
+                }
+                if !model.allowedLockScreenWiFiSSIDs.isEmpty {
+                    RowDivider()
+                    ForEach(model.allowedLockScreenWiFiSSIDs, id: \.self) { ssid in
+                        FormRow(title: ssid, caption: "Allowed for Lock Screen face unlock.") {
+                            Button("Remove") { model.removeAllowedWiFiNetwork(ssid) }
+                                .buttonStyle(PillButtonStyle(kind: .secondary))
+                        }
+                    }
+                }
+                if model.lockScreenWiFiRestrictionEnabled && model.allowedLockScreenWiFiSSIDs.isEmpty {
+                    RowDivider()
+                    CaptionText("No Wi-Fi networks are allowed yet. Face unlock stays off until you add one.")
+                        .padding(.horizontal, Spacing.lg).padding(.vertical, Spacing.md)
+                }
+            }
+        }
+
         PaneSection(header: "Lock Screen requirements") {
             SettingsCard {
                 FormRow(title: "Face setup", caption: model.setupComplete

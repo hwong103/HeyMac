@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
+import CoreLocation
 import Observation
 import ServiceManagement
 import SwiftUI
@@ -21,6 +22,7 @@ final class AppModel {
     let windows = WindowPresenter()
     private(set) var runtime: HeyMacRuntime?
     private var controller: EngineController?
+    private let locationManager = CLLocationManager()
 
     private(set) var setupComplete = false
     private(set) var lockScreenEnabled = false
@@ -30,6 +32,11 @@ final class AppModel {
     private(set) var strictness: MatchStrictness = .normal
     private(set) var lockScreenGracePeriod: LockScreenGracePeriod = .tenSeconds
     private(set) var preferredCameraUniqueID: String?
+    private(set) var lockScreenWiFiRestrictionEnabled = false
+    private(set) var allowedLockScreenWiFiSSIDs: [String] = []
+    private(set) var currentWiFiSSID: String?
+    private(set) var wifiLocationAuthorized = false
+    private(set) var wifiLocationDenied = false
     private(set) var launchAtLogin = true
     private(set) var animationStyle = UnlockAnimationStyle.saved
     private(set) var animationEnabled = UnlockAnimationStyle.enabled
@@ -94,6 +101,8 @@ final class AppModel {
         setupComplete = true; lockScreenEnabled = true; appLockEnabled = true
         paused = false; busy = false; cameraAuthorized = true; accessibilityTrusted = true
         lockScreenAttemptUnconfirmed = false; lockScreenAttemptUnconfirmedGeneration = nil; snapshotPasswordSaved = true
+        lockScreenWiFiRestrictionEnabled = false; allowedLockScreenWiFiSSIDs = []; currentWiFiSSID = nil
+        wifiLocationAuthorized = false; wifiLocationDenied = false
         startupError = nil; engineError = nil; actionError = nil; appLockApps = apps
         for token in scenario.split(separator: "+").map(String.init) {
         switch token {
@@ -108,6 +117,11 @@ final class AppModel {
         case "empty-apps": appLockApps = []
         case "password-rejected": lockScreenAttemptUnconfirmed = true
         case "password-missing": snapshotPasswordSaved = false
+        case "wifi-restricted":
+            lockScreenWiFiRestrictionEnabled = true
+            allowedLockScreenWiFiSSIDs = ["Home"]
+            wifiLocationAuthorized = true
+            currentWiFiSSID = "Office"
         case "engine-error": engineError = "Could not start face unlock. Review face setup."
         case "apps-only": lockScreenEnabled = false; setupComplete = false
         default: break
@@ -134,6 +148,12 @@ final class AppModel {
         return found
     }
 
+    var currentWiFiAllowedForLockScreen: Bool {
+        guard lockScreenWiFiRestrictionEnabled else { return true }
+        guard let currentWiFiSSID, !currentWiFiSSID.isEmpty else { return false }
+        return allowedLockScreenWiFiSSIDs.contains { Array($0.utf8).elementsEqual(currentWiFiSSID.utf8) }
+    }
+
     var menuIconName: String {
         if protectionStatus.tone == .warn { return "exclamationmark.triangle" }
         if paused { return "pause.circle" }
@@ -149,6 +169,8 @@ final class AppModel {
         paused = settings.paused
         strictness = settings.strictness
         lockScreenGracePeriod = settings.lockScreenGracePeriod
+        lockScreenWiFiRestrictionEnabled = settings.lockScreenWiFiRestrictionEnabled
+        allowedLockScreenWiFiSSIDs = settings.allowedLockScreenWiFiSSIDs
         preferredCameraUniqueID = settings.preferredCameraUniqueID
         launchAtLogin = settings.launchAtLogin
         let lockObservation = settings.observeLockScreenState(isLocked: { isScreenLocked() })
@@ -165,6 +187,11 @@ final class AppModel {
         unlocksToday = activityStore.unlocksToday
         accessibilityTrusted = AXIsProcessTrusted()
         cameraAuthorized = AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+        let locationStatus = locationManager.authorizationStatus
+        wifiLocationAuthorized = locationStatus == .authorizedAlways
+        wifiLocationDenied = locationStatus == .denied || locationStatus == .restricted
+        currentWiFiSSID = lockScreenWiFiRestrictionEnabled && wifiLocationAuthorized
+            ? WiFiNetworkAccess.currentSSID() : nil
         let lockObservation = settings.observeLockScreenState(isLocked: { isScreenLocked() })
         lockScreenAttemptUnconfirmed = Self.shouldShowUnconfirmedPasswordAttempt(
             isLocked: lockObservation.isLocked, attemptWasClaimed: lockObservation.attemptWasClaimed
@@ -316,6 +343,35 @@ final class AppModel {
 
     func setLockScreenGracePeriod(_ value: LockScreenGracePeriod) {
         settings.lockScreenGracePeriod = value
+        reloadSettings()
+    }
+
+    func setLockScreenWiFiRestrictionEnabled(_ enabled: Bool) {
+        settings.lockScreenWiFiRestrictionEnabled = enabled
+        if enabled && !wifiLocationAuthorized && !wifiLocationDenied {
+            locationManager.requestWhenInUseAuthorization()
+        }
+        reloadSettings()
+        refreshSystemState()
+    }
+
+    func allowCurrentWiFiNetwork() {
+        if !wifiLocationAuthorized {
+            if wifiLocationDenied {
+                openSystemSettings(anchor: "Privacy_LocationServices")
+            } else {
+                locationManager.requestWhenInUseAuthorization()
+            }
+            return
+        }
+        refreshSystemState()
+        guard let currentWiFiSSID, !currentWiFiSSID.isEmpty else { return }
+        settings.allowedLockScreenWiFiSSIDs.append(currentWiFiSSID)
+        reloadSettings()
+    }
+
+    func removeAllowedWiFiNetwork(_ ssid: String) {
+        settings.allowedLockScreenWiFiSSIDs.removeAll { Array($0.utf8).elementsEqual(ssid.utf8) }
         reloadSettings()
     }
 
