@@ -240,9 +240,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                     isEligible: { self.canSubmitPassword }
                 ) {
                     typingCompleted = try self.typist.typeAndReturn(password, shouldContinue: {
-                        self.canSubmitPassword
-                            && self.environment.isLocked() == true
-                            && self.settings.lockScreenEpisodeGeneration == episodeGeneration
+                        self.shouldContinuePasswordTyping(for: episodeGeneration)
                     })
                 }
                 if submission == .submitted && !typingCompleted { return .cancelled }
@@ -268,6 +266,10 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                     return .notLocked
                 }
                 if observation.isLocked == nil { return .blocked("lock state unknown") }
+                if observation.generation != episodeGeneration {
+                    synchronizeLocalEpisode(to: observation.generation)
+                    return .blocked("lock episode changed")
+                }
                 if !environment.displayIsAwake() { return .displayAsleep }
                 return .blocked(settings.paused ? "paused" : "stopped")
             }
@@ -320,6 +322,15 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         guard observation.isLocked == false else { return false }
         synchronizeLocalEpisode(to: observation.generation)
         return true
+    }
+
+    private func shouldContinuePasswordTyping(for episodeGeneration: UInt64) -> Bool {
+        let observation = observeLockState()
+        guard observation.isLocked == true, observation.generation == episodeGeneration else {
+            synchronizeLocalEpisode(to: observation.generation)
+            return false
+        }
+        return canSubmitPassword
     }
 
     private func synchronizeLocalEpisode(to generation: UInt64) {

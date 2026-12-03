@@ -12,9 +12,28 @@ import Testing
             checks += 1
             return checks == 1
         },
-        send: { sent.append($0) }
+        send: { sent.append($0); return true }
     )
 
     #expect(!completed)
     #expect(sent == [.character("a")])
+}
+
+@Test func aUnlockBetweenPressSelectionAndEventDispatchSuppressesThePasswordEvent() {
+    var posted = false
+
+    let didPost = KeystrokeInjector.postSensitiveEvent(
+        shouldContinue: { false },
+        post: { posted = true }
+    )
+
+    #expect(!didPost)
+    #expect(!posted)
+}
+
+@Test func passwordTextIsOnlyAttachedToKeyDownEvents() {
+    #expect(KeystrokeInjector.events(for: .character("a")) == [
+        .keyDown(0, unicode: [97]),
+        .keyUp(0)
+    ])
 }
