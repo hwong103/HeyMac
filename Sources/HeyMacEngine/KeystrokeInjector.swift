@@ -18,36 +18,58 @@ public final class KeystrokeInjector: PasswordTyping {
     }
 
     /// One key press: what to send and whether to wait after releasing it.
-    private struct Press {
-        var virtualKey: CGKeyCode
-        /// Set for text: the character is injected as Unicode so keyboard layout doesn't matter.
-        var unicode: [UInt16]?
-        var waitAfterRelease: Bool
+    enum Press: Equatable {
+        case character(String)
+        case returnKey
     }
 
     private static let returnKey: CGKeyCode = 0x24
     private static let settle: TimeInterval = 0.012
 
-    public func typeAndReturn(_ text: String) throws {
+    public func typeAndReturn(_ text: String, shouldContinue: () -> Bool) throws -> Bool {
         guard Self.isAccessibilityTrusted() else { throw KeystrokeError.accessibilityNotGranted }
         let source = CGEventSource(stateID: .hidSystemState)
-        for press in Self.presses(for: text) {
+        return try Self.performSequence(Self.presses(for: text), shouldContinue: shouldContinue) { press in
             try Self.send(press, source: source)
         }
     }
 
     /// The whole sequence: every character, then Return (which needs no trailing wait).
-    private static func presses(for text: String) -> [Press] {
-        let characters = text.map { Press(virtualKey: 0, unicode: Array(String($0).utf16), waitAfterRelease: true) }
-        return characters + [Press(virtualKey: returnKey, unicode: nil, waitAfterRelease: false)]
+    static func presses(for text: String) -> [Press] {
+        text.map { .character(String($0)) } + [.returnKey]
+    }
+
+    /// Checks immediately before each character and Return, stopping the remaining
+    /// sequence as soon as macOS reports that the lock screen is no longer active.
+    static func performSequence(
+        _ presses: [Press], shouldContinue: () -> Bool, send: (Press) throws -> Void
+    ) rethrows -> Bool {
+        for press in presses {
+            guard shouldContinue() else { return false }
+            try send(press)
+        }
+        return true
     }
 
     private static func send(_ press: Press, source: CGEventSource?) throws {
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: press.virtualKey, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: press.virtualKey, keyDown: false)
+        let virtualKey: CGKeyCode
+        let unicode: [UInt16]?
+        let waitAfterRelease: Bool
+        switch press {
+        case .character(let character):
+            virtualKey = 0
+            unicode = Array(character.utf16)
+            waitAfterRelease = true
+        case .returnKey:
+            virtualKey = returnKey
+            unicode = nil
+            waitAfterRelease = false
+        }
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: false)
         else { throw KeystrokeError.eventCreationFailed }
 
-        if let unicode = press.unicode {
+        if let unicode {
             unicode.withUnsafeBufferPointer { buffer in
                 guard let base = buffer.baseAddress else { return }
                 for event in [down, up] {
@@ -58,6 +80,6 @@ public final class KeystrokeInjector: PasswordTyping {
         down.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: settle)
         up.post(tap: .cghidEventTap)
-        if press.waitAfterRelease { Thread.sleep(forTimeInterval: settle) }
+        if waitAfterRelease { Thread.sleep(forTimeInterval: settle) }
     }
 }

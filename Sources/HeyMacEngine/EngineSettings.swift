@@ -56,7 +56,9 @@ public enum LockScreenGracePeriod: Int, CaseIterable, Sendable {
 
 /// Non-secret preferences. Secrets (enrollment, login password) stay in SecureStore.
 public final class EngineSettings: @unchecked Sendable {
-    private static let lockScreenAttemptStateLock = NSLock()
+    // The password attempt's per-keystroke guard re-reads the episode generation
+    // while the same attempt lock is held, so this lock must permit that nested read.
+    private static let lockScreenAttemptStateLock = NSRecursiveLock()
 
     private enum Key {
         static let onboardingComplete = "onboardingComplete"

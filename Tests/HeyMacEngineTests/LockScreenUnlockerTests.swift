@@ -26,6 +26,40 @@ private func makeUnlocker(
     #expect(recorder.events == [.lockScreenScanning, .lockScreenUnlocked(summary: matchedOutcome().summary)])
 }
 
+@Test func touchIDUnlockDuringTypingCancelsThePasswordRemainderAndReturn() {
+    let system = FakeSystem()
+    let matcher = FakeMatcher()
+    matcher.outcome = matchedOutcome()
+    let settings = makeTestSettings {
+        $0.lockScreenEnabled = true
+        $0.lockScreenGracePeriod = .off
+    }
+    let typist = TouchIDDuringTypingTypist(system: system)
+    let unlocker = makeUnlocker(system: system, matcher: matcher, typist: typist, settings: settings, recorder: EventRecorder())
+
+    #expect(unlocker.tick() == .notLocked)
+    #expect(typist.emitted == ["h"])
+    #expect(!settings.lockScreenPasswordAttemptedThisEpisode)
+}
+
+private final class TouchIDDuringTypingTypist: PasswordTyping {
+    private let system: FakeSystem
+    private(set) var emitted: [String] = []
+
+    init(system: FakeSystem) { self.system = system }
+
+    func typeAndReturn(_ text: String, shouldContinue: () -> Bool) throws -> Bool {
+        for character in text {
+            guard shouldContinue() else { return false }
+            emitted.append(String(character))
+            system.locked = false // Touch ID unlocks while the password is being sent.
+        }
+        guard shouldContinue() else { return false }
+        emitted.append("<return>")
+        return true
+    }
+}
+
 @Test func anUnconfirmedPasswordOnlyBlocksItsCurrentLockAndFutureLocksCanRetry() {
     let system = FakeSystem()
     let matcher = FakeMatcher()
@@ -305,7 +339,7 @@ private func makeUnlocker(
 
 private struct ThrowingTypist: PasswordTyping {
     struct Failure: Error {}
-    func typeAndReturn(_ text: String) throws { throw Failure() }
+    func typeAndReturn(_ text: String, shouldContinue: () -> Bool) throws -> Bool { throw Failure() }
 }
 
 @Test func lockGracePeriodDelaysOnlyTheFirstScanInEachLockEpisode() {

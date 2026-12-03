@@ -5,7 +5,8 @@ public protocol LockStateChecking {
 }
 
 public protocol PasswordTyping {
-    func typeAndReturn(_ text: String) throws
+    /// Returns false if the lock ceases to be active before the sequence completes.
+    func typeAndReturn(_ text: String, shouldContinue: () -> Bool) throws -> Bool
 }
 
 public enum ScreensaverWatcherError: Error, Equatable {
@@ -63,8 +64,8 @@ public final class ScreensaverWatcher {
         if let submit {
             return try submit(password)
         } else {
-            try typist.typeAndReturn(password)
-            return .submitted
+            let completed = try typist.typeAndReturn(password, shouldContinue: { self.lockChecker.isLocked() == true })
+            return completed ? .submitted : .cancelled
         }
     }
 }

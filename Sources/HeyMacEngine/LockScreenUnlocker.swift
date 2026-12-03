@@ -233,13 +233,20 @@ public final class LockScreenUnlocker: @unchecked Sendable {
         )
         do {
             let submission = try watcher.attemptUnlock(password: password) { [self] password in
-                try self.settings.withLockScreenPasswordAttempt(
+                var typingCompleted = false
+                let submission = try self.settings.withLockScreenPasswordAttempt(
                     episodeGeneration: episodeGeneration, isLocked: self.environment.isLocked,
                     nowNanoseconds: self.environment.nowNanoseconds,
                     isEligible: { self.canSubmitPassword }
                 ) {
-                    try self.typist.typeAndReturn(password)
+                    typingCompleted = try self.typist.typeAndReturn(password, shouldContinue: {
+                        self.canSubmitPassword
+                            && self.environment.isLocked() == true
+                            && self.settings.lockScreenEpisodeGeneration == episodeGeneration
+                    })
                 }
+                if submission == .submitted && !typingCompleted { return .cancelled }
+                return submission
             }
             switch submission {
             case .submitted: break
@@ -255,7 +262,13 @@ public final class LockScreenUnlocker: @unchecked Sendable {
                 return .blocked("lock state unknown")
             case .cancelled:
                 onEvent(.lockScreenScanEnded)
-                if sampleAndResetAfterConfirmedUnlock() { return .notLocked }
+                let observation = observeLockState()
+                if observation.isLocked == false {
+                    synchronizeLocalEpisode(to: observation.generation)
+                    return .notLocked
+                }
+                if observation.isLocked == nil { return .blocked("lock state unknown") }
+                if !environment.displayIsAwake() { return .displayAsleep }
                 return .blocked(settings.paused ? "paused" : "stopped")
             }
         } catch {

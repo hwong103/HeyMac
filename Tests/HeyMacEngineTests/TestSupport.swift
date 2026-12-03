@@ -92,9 +92,11 @@ final class FakeTypist: PasswordTyping {
         self.unlocks = unlocks
     }
 
-    func typeAndReturn(_ text: String) throws {
+    func typeAndReturn(_ text: String, shouldContinue: () -> Bool) throws -> Bool {
+        guard shouldContinue() else { return false }
         typed.append(text)
         if unlocks { system.locked = false }
+        return true
     }
 }
 
