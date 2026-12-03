@@ -1,7 +1,7 @@
 <!-- review-ready
 status: review-complete
 base_sha: 6ae828e5b2c82736cc7caa3b930ed2eb02b89867
-head_sha: pending
+head_sha: 6684502a250f90c4198a14039861637f7c4a08d7
 verification: pass
 ui_verification: pass
 simplify: pass
@@ -23,7 +23,7 @@ rounds: 1
 - Worktree: `/private/tmp/heymac-wifi-lock-screen`
 - Branch: `feat/wifi-restricted-lock-unlock`
 - Base: `6ae828e5b2c82736cc7caa3b930ed2eb02b89867`
-- Head: pending (fix pass not yet committed)
+- Head: `6684502a250f90c4198a14039861637f7c4a08d7`
 - Baseline: clean `main`; `swift test` passed before edits.
 
 ## Review lanes
@@ -52,12 +52,12 @@ rounds: 1
 | C5 | P3 | Wi-Fi idle status must not mask App Lock warning | Fixed | App Lock warning takes precedence; regression test passes. |
 | C6 | Test | Check network changes before matcher continuation | Fixed | Regression test asserts continuation false and recovery after returning home. |
 | C7 | Review | Avoid CoreLocation manager on detached engine thread | Fixed | MainActor AppModel owns permission state; engine reads protected CoreWLAN SSID. |
-| C8 | Review | Use macOS authorization model | Disputed / not applicable | Apple documents When In Use and Always as functionally equivalent on macOS; retain narrow request and localized purpose string.
+| C8 | Review | Use macOS authorization model | Disputed / not applicable | Apple documents When In Use and Always as functionally equivalent on macOS; retain narrow request and localized purpose string. |
 
 ## Handoff
 
 - Where: local feature worktree
-- Head SHA: pending
+- Head SHA: `6684502a250f90c4198a14039861637f7c4a08d7`
 - Checks observed: pending
 - PR body: not created (no push authorization in this turn)
 - Review comments: none
