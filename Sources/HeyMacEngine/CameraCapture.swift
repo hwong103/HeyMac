@@ -18,14 +18,23 @@ public enum CameraSelection {
 
 public protocol FrameSource: AnyObject {
     func start() throws
+    func start(shouldContinue: () -> Bool) throws
     func stop()
     /// The newest available frame, if its sequence number is greater than `sequence`.
     func frame(newerThan sequence: Int) -> (image: CGImage, sequence: Int)?
 }
 
+public extension FrameSource {
+    func start(shouldContinue: () -> Bool) throws {
+        guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
+        try start()
+    }
+}
+
 public enum CameraCaptureError: Error {
     case noCameraDevice
     case inputCreationFailed
+    case captureCancelled
 }
 
 /// On-demand camera: runs only while a verification or enrollment needs frames, so the
@@ -54,8 +63,13 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     }
 
     public func start() throws {
+        try start(shouldContinue: { true })
+    }
+
+    public func start(shouldContinue: () -> Bool) throws {
         sessionLock.lock()
         defer { sessionLock.unlock() }
+        guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
         if !configured || session.inputs.isEmpty {
             // Re-enumerate on every start: AVFoundation device objects can become stale after dock wake.
             if configured {
@@ -64,24 +78,22 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
                 session.commitConfiguration()
                 configured = false
             }
-            let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .builtInWideAngleCamera], mediaType: .video, position: .unspecified)
-            let choices = discovery.devices.map { CameraChoice(uniqueID: $0.uniqueID, isExternal: $0.deviceType == .external) }
-            let clamshell = discovery.devices.allSatisfy { $0.deviceType == .external }
-            guard let choice = CameraSelection.choose(choices, preferredID: settings.preferredCameraUniqueID, clamshell: clamshell),
-                  let device = discovery.devices.first(where: { $0.uniqueID == choice.uniqueID }) else {
+            var device: AVCaptureDevice
+            if let discovered = discoveredDevice() {
+                device = discovered
+            } else {
                 // Give dock-attached cameras a bounded window to re-enumerate after wake.
                 let deadline = Date().addingTimeInterval(3)
                 var found: AVCaptureDevice?
-                while Date() < deadline && found == nil {
+                while Date() < deadline {
+                    guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
                     Thread.sleep(forTimeInterval: 0.15)
-                    found = AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .builtInWideAngleCamera], mediaType: .video, position: .unspecified).devices.first
+                    found = discoveredDevice()
+                    if found != nil { break }
                 }
-                guard let device = found else { throw CameraCaptureError.noCameraDevice }
-                try configure(device)
-                configured = true
-                frameLock.withLock { latest = nil; startedAt = Date() }
-                if !session.isRunning { session.startRunning() }
-                return
+                guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
+                guard let found else { throw CameraCaptureError.noCameraDevice }
+                device = found
             }
             try configure(device)
             configured = true
@@ -90,7 +102,19 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
             latest = nil
             startedAt = Date()
         }
+        guard shouldContinue() else {
+            frameLock.withLock { latest = nil; startedAt = .distantFuture }
+            throw CameraCaptureError.captureCancelled
+        }
         if !session.isRunning { session.startRunning() }
+    }
+
+    private func discoveredDevice() -> AVCaptureDevice? {
+        let discovery = AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .builtInWideAngleCamera], mediaType: .video, position: .unspecified)
+        let choices = discovery.devices.map { CameraChoice(uniqueID: $0.uniqueID, isExternal: $0.deviceType == .external) }
+        let clamshell = discovery.devices.allSatisfy { $0.deviceType == .external }
+        guard let choice = CameraSelection.choose(choices, preferredID: settings.preferredCameraUniqueID, clamshell: clamshell) else { return nil }
+        return discovery.devices.first(where: { $0.uniqueID == choice.uniqueID })
     }
 
     private func configure(_ device: AVCaptureDevice) throws {

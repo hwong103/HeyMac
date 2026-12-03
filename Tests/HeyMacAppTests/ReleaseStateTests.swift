@@ -55,6 +55,12 @@ struct ReleaseStateTests {
         #expect(model.protectionStatus.action == .lockScreen)
         #expect(model.appStatus.label == "Active")
     }
+    @Test func appLockWarningTakesPriorityOverAnIdleWiFiRestriction() throws {
+        let model = try sample("wifi-restricted+empty-apps")
+        #expect(model.lockStatus.label == "Wi-Fi restricted")
+        #expect(model.appStatus.action == .addApp)
+        #expect(model.protectionStatus.action == .addApp)
+    }
     @Test func missingPasswordCannotReportReadyAndRejectedAttemptRemainsRecoverable() throws {
         let missing = try sample("password-missing")
         #expect(missing.lockStatus.tone == .warn)

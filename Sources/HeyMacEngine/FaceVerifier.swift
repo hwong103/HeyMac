@@ -82,8 +82,9 @@ public final class FaceVerifier: FaceMatching, @unchecked Sendable {
 
         let deadline = Date().addingTimeInterval(timeout)
         do {
-            try camera.start()
+            try camera.start(shouldContinue: keepGoing)
         } catch {
+            if !keepGoing() { return outcome }
             outcome.failure = "camera unavailable: \(error)"
             return outcome
         }

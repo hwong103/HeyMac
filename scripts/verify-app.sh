@@ -27,6 +27,7 @@ done
 codesign --verify --deep --strict "$APP" || fail "signature does not verify"
 [ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$APP/Contents/Info.plist")" = "true" ] || fail "LSUIElement is not set (the app would show a Dock icon)"
 /usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' "$APP/Contents/Info.plist" >/dev/null || fail "no camera usage description"
+/usr/libexec/PlistBuddy -c 'Print :NSLocationUsageDescription' "$APP/Contents/Info.plist" >/dev/null || fail "no macOS location usage description"
 /usr/libexec/PlistBuddy -c 'Print :NSLocationWhenInUseUsageDescription' "$APP/Contents/Info.plist" >/dev/null || fail "no Wi-Fi restriction location usage description"
 /usr/libexec/PlistBuddy -c 'Print :CFBundleDevelopmentRegion' "$APP/Contents/Info.plist" | grep -qx en || fail "development region is not en"
 

@@ -13,14 +13,14 @@ public struct LockScreenEnvironment {
     public var wakeDisplay: () -> Void
     public var sleep: (TimeInterval) -> Void
     public var nowNanoseconds: () -> UInt64
-    public var currentWiFiSSID: () -> String?
+    public var currentWiFiNetwork: () -> WiFiNetworkIdentity?
 
     public init(
         isLocked: @escaping () -> Bool?, displayIsAwake: @escaping () -> Bool, accessibilityTrusted: @escaping () -> Bool,
         loadPassword: @escaping () throws -> String, wakeDisplay: @escaping () -> Void,
         sleep: @escaping (TimeInterval) -> Void,
         nowNanoseconds: @escaping () -> UInt64 = { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) },
-        currentWiFiSSID: @escaping () -> String? = { WiFiNetworkAccess.currentSSID() }
+        currentWiFiNetwork: @escaping () -> WiFiNetworkIdentity? = { WiFiNetworkAccess.currentNetwork() }
     ) {
         self.isLocked = isLocked
         self.displayIsAwake = displayIsAwake
@@ -29,7 +29,7 @@ public struct LockScreenEnvironment {
         self.wakeDisplay = wakeDisplay
         self.sleep = sleep
         self.nowNanoseconds = nowNanoseconds
-        self.currentWiFiSSID = currentWiFiSSID
+        self.currentWiFiNetwork = currentWiFiNetwork
     }
 
     public static func live(store: SecureStore) -> LockScreenEnvironment {
@@ -335,7 +335,7 @@ public final class LockScreenUnlocker: @unchecked Sendable {
 
     private var isCurrentWiFiAllowed: Bool {
         guard settings.lockScreenWiFiRestrictionEnabled else { return true }
-        return settings.isLockScreenWiFiAllowed(currentSSID: environment.currentWiFiSSID())
+        return settings.isLockScreenWiFiAllowed(currentNetwork: environment.currentWiFiNetwork())
     }
 
     private func sampleAndResetAfterConfirmedUnlock() -> Bool {

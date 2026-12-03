@@ -356,32 +356,39 @@ private struct LockScreenPane: View {
             SettingsCard {
                 switchRow("Only unlock on selected Wi-Fi", chip: nil,
                           isOn: Binding(get: { model.lockScreenWiFiRestrictionEnabled }, set: { model.setLockScreenWiFiRestrictionEnabled($0) }))
-                RowDivider()
-                FormRow(title: "Current Wi-Fi", caption: model.wifiLocationAuthorized
-                        ? (model.currentWiFiSSID ?? "No Wi-Fi network is available.")
-                        : (model.wifiLocationDenied ? "Location access is off." : "Allow Location Services to read the network name.")) {
-                    if !model.wifiLocationAuthorized {
-                        Button(model.wifiLocationDenied ? "Open Location Settings…" : "Allow Location Access…") {
-                            model.allowCurrentWiFiNetwork()
-                        }.buttonStyle(PillButtonStyle(kind: .secondary))
-                    } else {
-                        Button("Allow This Network") { model.allowCurrentWiFiNetwork() }
-                            .buttonStyle(PillButtonStyle(kind: .secondary))
-                            .disabled(model.currentWiFiSSID == nil || model.currentWiFiSSID?.isEmpty == true)
-                    }
-                }
-                if !model.allowedLockScreenWiFiSSIDs.isEmpty {
+                if model.lockScreenWiFiRestrictionEnabled {
                     RowDivider()
-                    ForEach(model.allowedLockScreenWiFiSSIDs, id: \.self) { ssid in
-                        FormRow(title: ssid, caption: "Allowed for Lock Screen face unlock.") {
-                            Button("Remove") { model.removeAllowedWiFiNetwork(ssid) }
-                                .buttonStyle(PillButtonStyle(kind: .secondary))
+                    FormRow(title: "Current Wi-Fi", caption: model.wifiLocationAuthorized && model.wifiLocationServicesEnabled
+                            ? (model.currentWiFiNetwork?.name ?? "No Wi-Fi network is available.")
+                            : ((model.wifiLocationDenied || !model.wifiLocationServicesEnabled) ? "Location access is off." : "Allow Location Services to read the network name.")) {
+                        if !model.wifiLocationAuthorized || !model.wifiLocationServicesEnabled {
+                            Button(model.wifiLocationDenied || !model.wifiLocationServicesEnabled ? "Open Location Settings…" : "Allow Location Access…") {
+                                model.allowCurrentWiFiNetwork(expectedNetwork: model.currentWiFiNetwork)
+                            }.buttonStyle(PillButtonStyle(kind: .secondary))
+                        } else {
+                            Button("Allow This Network") {
+                                model.allowCurrentWiFiNetwork(expectedNetwork: model.currentWiFiNetwork)
+                            }
+                            .buttonStyle(PillButtonStyle(kind: .secondary))
+                            .disabled(model.currentWiFiNetwork == nil)
                         }
                     }
-                }
-                if model.lockScreenWiFiRestrictionEnabled && model.allowedLockScreenWiFiSSIDs.isEmpty {
-                    RowDivider()
-                    CaptionText("No Wi-Fi networks are allowed yet. Face unlock stays off until you add one.")
+                    if !model.allowedLockScreenWiFiNetworks.isEmpty {
+                        RowDivider()
+                        ForEach(model.allowedLockScreenWiFiNetworks) { network in
+                            FormRow(title: network.name, caption: "Allowed for Lock Screen face unlock.") {
+                                Button("Remove") { model.removeAllowedWiFiNetwork(network) }
+                                    .buttonStyle(PillButtonStyle(kind: .secondary))
+                            }
+                        }
+                    }
+                    if model.allowedLockScreenWiFiNetworks.isEmpty {
+                        RowDivider()
+                        CaptionText("No Wi-Fi networks are allowed yet. Face unlock stays off until you add one.")
+                            .padding(.horizontal, Spacing.lg).padding(.vertical, Spacing.md)
+                    }
+                } else {
+                    CaptionText("Turn this on to choose networks for Lock Screen face unlock.")
                         .padding(.horizontal, Spacing.lg).padding(.vertical, Spacing.md)
                 }
             }

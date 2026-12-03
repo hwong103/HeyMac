@@ -2,16 +2,16 @@
 status: review-complete
 base_sha: 6ae828e5b2c82736cc7caa3b930ed2eb02b89867
 head_sha: pending
-verification: pending
-ui_verification: pending
-simplify: pending
+verification: pass
+ui_verification: pass
+simplify: pass
 advisor: complete .review/wifi-lock-screen.advisor.md
-correctness: pending
-conformance: pending
+correctness: complete .review/wifi-lock-screen.correctness.md
+conformance: complete .review/wifi-lock-screen.conformance.md
 closure: pending
 closure_sha: pending
-ci: pending
-ci_evidence: pending
+ci: not run (no PR)
+ci_evidence: n/a
 rounds: 1
 -->
 
@@ -23,7 +23,7 @@ rounds: 1
 - Worktree: `/private/tmp/heymac-wifi-lock-screen`
 - Branch: `feat/wifi-restricted-lock-unlock`
 - Base: `6ae828e5b2c82736cc7caa3b930ed2eb02b89867`
-- Head: pending
+- Head: pending (fix pass not yet committed)
 - Baseline: clean `main`; `swift test` passed before edits.
 
 ## Review lanes
@@ -35,17 +35,24 @@ rounds: 1
 
 ## Verification
 
-- Commands: pending
+- Commands: `swift test --filter HeyMacEngineTests` passed (75 tests); `swift test` passed (full package, including 24 app tests); `swift build` passed; `git diff --check` passed; `./scripts/build-app.sh 1.0.10` passed (signature verification and app self-check).
 - Browser flow: skipped (native SwiftUI macOS settings, not a browser flow)
-- UI screenshot verification: pending
-- Simplify: pending
+- UI screenshot verification: pass
+- Simplify: reviewed source diff; no additional scope beyond race fixes, byte-exact identity, correct status precedence, and regression coverage.
 - CI: not run; no PR pushed.
 
 ## Findings
 
 | ID | Severity | Requirement | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| None | | | | |
+| C1 | P1 | Add-network action must not save a different network than displayed | Fixed | Compare displayed identity against a fresh CoreWLAN SSID byte identity before persistence. |
+| C2 | P2 | Wi-Fi loss must cancel camera startup/re-enumeration | Fixed | Continuation checked during retries and immediately before session start; FaceVerifier cancellation test passes. |
+| C3 | P2 | SSID display decoding must not define identity | Fixed | Persist and compare raw `ssidData`; display name only for UI. |
+| C4 | P3 | Restriction-off state must not look like Wi-Fi lookup failure | Fixed | Settings shows opt-in explanation and hides current-network row while disabled. |
+| C5 | P3 | Wi-Fi idle status must not mask App Lock warning | Fixed | App Lock warning takes precedence; regression test passes. |
+| C6 | Test | Check network changes before matcher continuation | Fixed | Regression test asserts continuation false and recovery after returning home. |
+| C7 | Review | Avoid CoreLocation manager on detached engine thread | Fixed | MainActor AppModel owns permission state; engine reads protected CoreWLAN SSID. |
+| C8 | Review | Use macOS authorization model | Disputed / not applicable | Apple documents When In Use and Always as functionally equivalent on macOS; retain narrow request and localized purpose string.
 
 ## Handoff
 
@@ -54,7 +61,7 @@ rounds: 1
 - Checks observed: pending
 - PR body: not created (no push authorization in this turn)
 - Review comments: none
-- Waiting on: target Mac runtime verification
+- Waiting on: independent closure review and target Mac runtime verification
 - Next action: review commit; push/open PR only with explicit authorization.
 
 ## Test design
@@ -63,6 +70,9 @@ rounds: 1
 - `disallowedOrUnknownWiFiPreventsCameraScan`: protects the lock-screen unlocker's observable scan boundary. Regression: a camera matcher starts with SSID unavailable or outside the list. Existing lock-screen tests only cover lock/display/permission state.
 - `networkChangeDuringScanCancelsBeforePasswordTyping`: protects a live network change between scan eligibility and match completion. Regression: a completed frame match submits the password after switching to an unlisted network.
 - `networkChangeDuringTypingStopsFurtherPasswordCharacters`: protects per-character cancellation and the once-per-lock latch after partial typing. Regression: password tail or Return continues after leaving the allowed network.
+- `networkCanOnlyBeAllowedIfItStillMatchesTheDisplayedIdentity`: protects against a network transition between display and click. Regression: a stale button click enrolls a different SSID.
+- `cancellationDuringCameraStartupDoesNotStartCapture`: protects against starting the camera when eligibility changes during acquisition. Regression: camera LED comes on after network policy cancels startup.
+- `allowedWiFiNetworkIdentityPersistsAcrossSettingsInstances`: protects exact SSID bytes across app settings reloads. Regression: display decoding changes identity.
 - `wifiRestrictedLockScreenDoesNotReportReadyOutsideAllowedNetwork`: protects user-visible status and system-auth fallback. Regression: Settings/menu says Ready when face unlock is blocked by the configured network policy.
 
 ## Verification
