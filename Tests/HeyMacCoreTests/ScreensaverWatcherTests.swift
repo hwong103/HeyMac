@@ -15,9 +15,11 @@ final class FakeLockChecker: LockStateChecking {
 final class FakeTypist: PasswordTyping {
     var typedText: String?
     var shouldThrow: Error?
-    func typeAndReturn(_ text: String) throws {
+    func typeAndReturn(_ text: String, shouldContinue: () -> Bool) throws -> Bool {
         if let error = shouldThrow { throw error }
+        guard shouldContinue() else { return false }
         typedText = text
+        return true
     }
 }
 
