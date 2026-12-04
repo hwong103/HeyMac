@@ -41,7 +41,7 @@ Hey Mac bridges the gap between iOS-level convenience and macOS security, bringi
 
 Download the latest `.dmg` and drag **Hey Mac** into your Applications folder.
 
-<a href="https://github.com/iharshitmaurya/HeyMac/releases/latest/download/HeyMac.dmg">
+<a href="https://github.com/hwong103/HeyMac/releases/latest/download/HeyMac.dmg">
   <img src="https://img.shields.io/badge/↓%20Download%20HeyMac-0071E3?style=for-the-badge&logo=apple&logoColor=white" alt="Download Hey Mac"/>
 </a>
 
