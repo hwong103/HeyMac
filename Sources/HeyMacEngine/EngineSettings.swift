@@ -75,7 +75,9 @@ public final class EngineSettings: @unchecked Sendable {
         static let launchAtLogin = "launchAtLogin"
         static let preferredCameraUniqueID = "preferredCameraUniqueID"
         static let lockScreenGracePeriod = "lockScreenGracePeriod"
-        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenPasswordAttemptedThisEpisode, lockScreenEpisodeGeneration, lastObservedLockScreenState, lockScreenEpisodeStartedAt, lockScreenEpisodeClockSession, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod]
+        static let lockScreenWiFiRestrictionEnabled = "lockScreenWiFiRestrictionEnabled"
+        static let allowedLockScreenWiFiNetworks = "allowedLockScreenWiFiNetworks"
+        static let all = [onboardingComplete, setupComplete, lockScreenEnabled, paused, lockScreenPasswordAttemptedThisEpisode, lockScreenEpisodeGeneration, lastObservedLockScreenState, lockScreenEpisodeStartedAt, lockScreenEpisodeClockSession, strictness, launchAtLogin, preferredCameraUniqueID, lockScreenGracePeriod, lockScreenWiFiRestrictionEnabled, allowedLockScreenWiFiNetworks]
     }
 
     private static let processSessionIdentifier = UUID().uuidString
@@ -190,6 +192,50 @@ public final class EngineSettings: @unchecked Sendable {
     public var lockScreenGracePeriod: LockScreenGracePeriod {
         get { LockScreenGracePeriod(rawValue: defaults.object(forKey: Key.lockScreenGracePeriod) as? Int ?? 10) ?? .tenSeconds }
         set { defaults.set(newValue.rawValue, forKey: Key.lockScreenGracePeriod) }
+    }
+
+    /// When enabled, face unlock is permitted only on an explicitly allowed Wi-Fi SSID.
+    /// SSIDs are a convenience boundary and can be imitated; this is not authentication.
+    public var lockScreenWiFiRestrictionEnabled: Bool {
+        get { defaults.bool(forKey: Key.lockScreenWiFiRestrictionEnabled) }
+        set { defaults.set(newValue, forKey: Key.lockScreenWiFiRestrictionEnabled) }
+    }
+
+    public var allowedLockScreenWiFiNetworks: [WiFiNetworkIdentity] {
+        get {
+            (defaults.array(forKey: Key.allowedLockScreenWiFiNetworks) as? [[String: Any]] ?? []).compactMap { entry in
+                guard let data = entry["ssidData"] as? Data,
+                      let name = entry["name"] as? String,
+                      !data.isEmpty else { return nil }
+                return WiFiNetworkIdentity(ssidData: data, name: name)
+            }
+        }
+        set {
+            var seen = Set<Data>()
+            let unique = newValue.filter { !$0.ssidData.isEmpty && seen.insert($0.ssidData).inserted }
+                .sorted { $0.ssidData.lexicographicallyPrecedes($1.ssidData) }
+            defaults.set(unique.map { ["ssidData": $0.ssidData, "name": $0.name] }, forKey: Key.allowedLockScreenWiFiNetworks)
+        }
+    }
+
+    public func isLockScreenWiFiAllowed(currentNetwork: WiFiNetworkIdentity?) -> Bool {
+        guard lockScreenWiFiRestrictionEnabled else { return true }
+        guard let currentNetwork, !currentNetwork.ssidData.isEmpty else { return false }
+        return allowedLockScreenWiFiNetworks.contains { $0.ssidData == currentNetwork.ssidData }
+    }
+
+    /// Adds only the exact network identity shown to the user if it is still current.
+    @discardableResult
+    public func addAllowedLockScreenWiFiNetwork(
+        displayedNetwork: WiFiNetworkIdentity?, currentNetwork: WiFiNetworkIdentity?
+    ) -> Bool {
+        guard lockScreenWiFiRestrictionEnabled,
+              let displayedNetwork,
+              let currentNetwork,
+              !currentNetwork.ssidData.isEmpty,
+              displayedNetwork.ssidData == currentNetwork.ssidData else { return false }
+        allowedLockScreenWiFiNetworks.append(currentNetwork)
+        return true
     }
 
     public var strictness: MatchStrictness {

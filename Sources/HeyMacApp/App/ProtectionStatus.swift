@@ -41,6 +41,17 @@ extension AppModel {
         if lockScreenAttemptUnconfirmed {
             return .init(title: "The last password attempt wasn’t confirmed.", detail: "Face unlock will try once again on a later lock. If you changed your Mac password, update the saved password.", label: "Will retry next lock", tone: .warn, action: .lockScreen, actionTitle: "Update Saved Password…")
         }
+        if lockScreenWiFiRestrictionEnabled {
+            if allowedLockScreenWiFiNetworks.isEmpty {
+                return .init(title: "Choose an allowed Wi-Fi network.", detail: "Face unlock is blocked until you add a network in Lock Screen settings.", label: "No Wi-Fi allowed", tone: .warn, action: .lockScreen, actionTitle: "Set Up Wi-Fi Restriction")
+            }
+            if !wifiLocationAuthorized || !wifiLocationServicesEnabled {
+                return .init(title: "Location access is needed for Wi-Fi restriction.", detail: "Allow Hey Mac to read the current Wi-Fi name in System Settings.", label: "Wi-Fi status unavailable", tone: .warn, action: .lockScreen, actionTitle: "Review Wi-Fi Restriction")
+            }
+            if !currentWiFiAllowedForLockScreen {
+                return .init(title: "Face unlock is blocked on this Wi-Fi network.", detail: "Face unlock will work only on a network saved in Lock Screen settings. Touch ID and your password still work.", label: "Wi-Fi restricted", tone: .idle, action: .lockScreen, actionTitle: "Review Wi-Fi Restriction")
+            }
+        }
         return .init(title: "Lock Screen is ready.", detail: "Face recognition is ready when you wake your Mac.", label: "Ready", tone: .good)
     }
 
@@ -58,6 +69,7 @@ extension AppModel {
         if !lockScreenEnabled && !appLockEnabled { return .init(title: "Protection is off.", detail: "Turn on Lock Screen or App Lock when you’re ready.", label: "Off", tone: .idle, action: .lockScreen, actionTitle: "Review Settings") }
         if lockScreenEnabled && lockStatus.tone == .warn { return lockStatus }
         if appLockEnabled && appStatus.tone == .warn { return appStatus }
+        if lockScreenEnabled && lockScreenWiFiRestrictionEnabled && !currentWiFiAllowedForLockScreen { return lockStatus }
         if paused || busy { return faceStatus }
         return .init(title: "Hey Mac is ready.", detail: [lockScreenEnabled ? "Lock Screen face unlock is ready." : nil, appLockEnabled ? L10n.plural("App Lock ready summary", count: appLockApps.count) : nil].compactMap { $0 }.joined(separator: " "), label: "Ready", tone: .good)
     }

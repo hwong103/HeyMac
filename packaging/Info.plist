@@ -32,6 +32,10 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Hey Mac uses the camera to recognize your face for Lock Screen unlock and App Lock. Images never leave this Mac.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Hey Mac uses your current Wi-Fi network name to limit Lock Screen face unlock to networks you choose. It does not track your location.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Hey Mac uses your current Wi-Fi network name to limit Lock Screen face unlock to networks you choose. It does not track your location.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Harshit Maurya. MIT License.</string>
 </dict>

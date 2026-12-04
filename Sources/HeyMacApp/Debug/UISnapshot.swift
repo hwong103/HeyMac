@@ -34,7 +34,7 @@ enum UISnapshot {
         }
 
         let sampleApps = model.appLockApps
-        for scenario in ["off", "paused", "camera-denied", "no-face", "empty-apps", "password-rejected", "password-missing", "apps-only", "engine-error"] {
+        for scenario in ["off", "paused", "camera-denied", "no-face", "empty-apps", "password-rejected", "password-missing", "apps-only", "engine-error", "wifi-restricted"] {
             model.configureSnapshot(scenario, apps: sampleApps)
             for (index, name) in [(0, "overview"), (1, "lockscreen")] {
                 each { SettingsView(model: model, initialPaneIndex: index) }

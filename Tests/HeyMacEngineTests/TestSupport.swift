@@ -33,6 +33,7 @@ func matchedOutcome() -> VerificationOutcome {
 final class FakeMatcher: FaceMatching {
     var outcome = VerificationOutcome()
     var onRun: (() -> Void)?
+    var beforeKeepGoing: (() -> Void)?
     var onKeepGoing: ((Bool) -> Void)?
     private(set) var callCount = 0
 
@@ -41,6 +42,7 @@ final class FakeMatcher: FaceMatching {
         callCount += 1
         onRun?()
         if let onKeepGoing {
+            beforeKeepGoing?()
             let canContinue = keepGoing()
             onKeepGoing(canContinue)
             if !canContinue { return VerificationOutcome() }
@@ -55,6 +57,7 @@ final class FakeSystem {
     var displayAwake = true
     var nowNanoseconds: UInt64 = 1_000_000_000_000
     var accessibilityTrusted = true
+    var wifiNetwork: WiFiNetworkIdentity? = WiFiNetworkIdentity(ssidData: Data("Home".utf8), name: "Home")
     var password = "hunter2"
     var passwordError: Error?
     var onSleep: ((TimeInterval) -> Void)?
@@ -76,7 +79,8 @@ final class FakeSystem {
                 self.nowNanoseconds &+= UInt64($0 * 1_000_000_000)
                 self.onSleep?($0)
             },
-            nowNanoseconds: { self.nowNanoseconds }
+            nowNanoseconds: { self.nowNanoseconds },
+            currentWiFiNetwork: { self.wifiNetwork }
         )
     }
 }

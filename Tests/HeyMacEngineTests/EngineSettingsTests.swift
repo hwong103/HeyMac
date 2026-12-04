@@ -7,6 +7,8 @@ import Foundation
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
     #expect(settings.lockScreenGracePeriod == .tenSeconds)
+    #expect(!settings.lockScreenWiFiRestrictionEnabled)
+    #expect(settings.allowedLockScreenWiFiNetworks.isEmpty)
 
     settings.lockScreenEnabled = true
     let generation = settings.observeLockScreenState(isLocked: { true }).generation
@@ -16,6 +18,11 @@ import Foundation
     settings.strictness = .strict
     settings.launchAtLogin = false
     settings.lockScreenGracePeriod = .off
+    settings.lockScreenWiFiRestrictionEnabled = true
+    let home = WiFiNetworkIdentity(ssidData: Data("Home".utf8), name: "Home")
+    let guest = WiFiNetworkIdentity(ssidData: Data("Guest".utf8), name: "Guest")
+    settings.allowedLockScreenWiFiNetworks = [home, guest, home]
+    #expect(settings.allowedLockScreenWiFiNetworks.count == 2)
     #expect(settings.strictness.threshold == 0.6)
 
     settings.resetAll()
@@ -25,6 +32,49 @@ import Foundation
     #expect(settings.strictness == .normal)
     #expect(settings.launchAtLogin == true)
     #expect(settings.lockScreenGracePeriod == .tenSeconds)
+    #expect(!settings.lockScreenWiFiRestrictionEnabled)
+    #expect(settings.allowedLockScreenWiFiNetworks.isEmpty)
+}
+
+@Test func lockScreenWiFiPolicyFailsClosedAndUsesExactAllowedNames() {
+    let settings = makeTestSettings()
+    let home = WiFiNetworkIdentity(ssidData: Data("Home".utf8), name: "Home")
+    #expect(settings.isLockScreenWiFiAllowed(currentNetwork: nil)) // Restriction is opt-in.
+
+    settings.lockScreenWiFiRestrictionEnabled = true
+    #expect(!settings.isLockScreenWiFiAllowed(currentNetwork: home)) // Empty allow-list.
+    settings.allowedLockScreenWiFiNetworks = [home]
+    #expect(settings.isLockScreenWiFiAllowed(currentNetwork: home))
+    #expect(!settings.isLockScreenWiFiAllowed(currentNetwork: WiFiNetworkIdentity(ssidData: Data("Office".utf8), name: "Office")))
+    #expect(!settings.isLockScreenWiFiAllowed(currentNetwork: nil))
+    #expect(!settings.isLockScreenWiFiAllowed(currentNetwork: WiFiNetworkIdentity(ssidData: Data([0x81]), name: "Home")))
+}
+
+@Test func allowedWiFiNetworkIdentityPersistsAcrossSettingsInstances() {
+    let suiteName = "lock-screen-wifi-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suiteName)!
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let network = WiFiNetworkIdentity(ssidData: Data([0x80, 0x41]), name: "Home")
+    let first = EngineSettings(defaults: defaults)
+    first.lockScreenWiFiRestrictionEnabled = true
+    first.allowedLockScreenWiFiNetworks = [network]
+
+    let restored = EngineSettings(defaults: defaults)
+    #expect(restored.lockScreenWiFiRestrictionEnabled)
+    #expect(restored.allowedLockScreenWiFiNetworks == [network])
+}
+
+@Test func networkCanOnlyBeAllowedIfItStillMatchesTheDisplayedIdentity() {
+    let settings = makeTestSettings { $0.lockScreenWiFiRestrictionEnabled = true }
+    let home = WiFiNetworkIdentity(ssidData: Data("Home".utf8), name: "Home")
+    let office = WiFiNetworkIdentity(ssidData: Data("Office".utf8), name: "Office")
+    let sameNameDifferentIdentity = WiFiNetworkIdentity(ssidData: Data([0x80]), name: "Home")
+
+    #expect(!settings.addAllowedLockScreenWiFiNetwork(displayedNetwork: home, currentNetwork: office))
+    #expect(!settings.addAllowedLockScreenWiFiNetwork(displayedNetwork: home, currentNetwork: sameNameDifferentIdentity))
+    #expect(settings.allowedLockScreenWiFiNetworks.isEmpty)
+    #expect(settings.addAllowedLockScreenWiFiNetwork(displayedNetwork: home, currentNetwork: home))
+    #expect(settings.allowedLockScreenWiFiNetworks == [home])
 }
 
 @Test func strictnessThresholdsAreOrdered() {
