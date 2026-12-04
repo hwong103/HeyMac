@@ -11,8 +11,8 @@ set -euo pipefail
 swift build
 keychain_public_key="$(swift -module-cache-path .build/sparkle-module-cache scripts/sparkle-keychain.swift public)"
 configured_public_key="$(plutil -extract SUPublicEDKey raw packaging/Info.plist)"
-[[ -n "$keychain_public_key" && -n "$configured_public_key" ]]
-[[ "$keychain_public_key" == "$configured_public_key" ]]
+[[ -n "$keychain_public_key" && -n "$configured_public_key" ]] || { printf '%s\n' 'Sparkle public keys are missing' >&2; exit 1; }
+[[ "$keychain_public_key" == "$configured_public_key" ]] || { printf '%s\n' 'Sparkle public keys do not match' >&2; exit 1; }
 scripts/verify-sparkle-signing.sh
 scripts/release.sh VERSION
 scripts/release.sh VERSION --publish
