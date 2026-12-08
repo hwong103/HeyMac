@@ -42,6 +42,7 @@ public enum CameraCaptureError: Error {
 public final class CameraPreview: @unchecked Sendable {
     private let camera: FrameSource
     private let lock = NSLock()
+    private var owning = false
     private var running = false
 
     public init(camera: FrameSource) {
@@ -53,22 +54,25 @@ public final class CameraPreview: @unchecked Sendable {
     }
 
     public func start(shouldContinue: () -> Bool = { true }) throws {
-        guard lock.withLock({ !running }) else { return }
-        lock.withLock { running = true }
+        guard lock.withLock({ !owning }) else { return }
+        lock.withLock { owning = true; running = true }
         do {
             try camera.start(shouldContinue: shouldContinue)
             guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
         } catch {
-            camera.stop()
-            lock.withLock { running = false }
+            stop()
             throw error
         }
     }
 
     public func stop() {
-        guard lock.withLock({ running }) else { return }
-        camera.stop()
-        lock.withLock { running = false }
+        let shouldStop = lock.withLock { () -> Bool in
+            guard owning else { return false }
+            owning = false
+            running = false
+            return true
+        }
+        if shouldStop { camera.stop() }
     }
 }
 
