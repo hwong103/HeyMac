@@ -26,7 +26,7 @@ rounds: 1
 - Branch: fix/settings-camera-preview
 - Base: ec7c921f2f8f60d93fdcbcd936b7bb1a3d918fc3
 - Baseline: swift build and swift test passed at base.
-- Head: dec1c98
+- Head: dec1c98ee7d1a02d9d7e70cd5aeec9e16220984c
 
 ## Review lanes
 
@@ -55,7 +55,7 @@ rounds: 1
 ## Handoff
 
 - Where: worktree above
-- Head SHA: dec1c98
+- Head SHA: dec1c98ee7d1a02d9d7e70cd5aeec9e16220984c
 - Checks observed: build and full test suite pass
 - PR body: pending
 - Review comments: pending
