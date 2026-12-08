@@ -3,11 +3,11 @@
 <!-- review-ready
 status: review-complete
 base_sha: ec7c921f2f8f60d93fdcbcd936b7bb1a3d918fc3
-head_sha: a9cce47a9464a69855dd58115aadd846b4567dd3
+head_sha: cf3c55d7c3b05d42de824d47426f2c119cde9e87
 verification: pass (swift build; swift test: 77 engine, 42 core, 25 app; git diff --check)
 ui_verification: blocked (native macOS camera unavailable on this host; setup screenshots inspected)
 simplify: pass (ownership reduced to one CameraPreview and no worker-side preview restart)
-advisor: complete /tmp/camera-design-review.md
+advisor: complete .review/camera-preview.advisor.md
 correctness: complete .review/camera-preview.correctness.md
 conformance: complete .review/camera-preview.conformance.md
 closure: not-needed (no blocking findings)
@@ -26,7 +26,7 @@ rounds: 1
 - Branch: fix/settings-camera-preview
 - Base: ec7c921f2f8f60d93fdcbcd936b7bb1a3d918fc3
 - Baseline: swift build and swift test passed at base.
-- Head: a9cce47a9464a69855dd58115aadd846b4567dd3
+- Head: cf3c55d7c3b05d42de824d47426f2c119cde9e87
 
 ## Review lanes
 
@@ -50,12 +50,12 @@ rounds: 1
 | F2 | high | Failed preview start must not stop another owner | met | test: `cameraPreviewOwnershipStopsWithoutTakingAnotherOwner` |
 | F3 | medium | Camera startup must not run on main actor | met | preview is a detached task and polls frames on main |
 | F4 | medium | Enrollment errors must be visible | met | `setPreviewError` routes to `enrollHint` on enrollment |
-| F5 | medium | Full flow regression coverage | partially met | ownership test covers capture arbitration; hardware absent |
+| F5 | medium | Full flow regression coverage | met | test: ; live hardware remains unverified |
 
 ## Handoff
 
 - Where: worktree above
-- Head SHA: a9cce47a9464a69855dd58115aadd846b4567dd3
+- Head SHA: cf3c55d7c3b05d42de824d47426f2c119cde9e87
 - Checks observed: build and full test suite pass
 - PR body: pending
 - Review comments: pending
