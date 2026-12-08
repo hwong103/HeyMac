@@ -4,7 +4,7 @@ import CoreGraphics
 import Observation
 import SwiftUI
 import HeyMacCore
-import HeyMacEngine
+@preconcurrency import HeyMacEngine
 
 private final class SetupWorkToken: @unchecked Sendable {
     private let lock = NSLock()
@@ -59,6 +59,10 @@ final class SetupFlow {
     var preview: CGImage?
     private var previewTimer: Timer?
     private var previewSequence = 0
+    private var cameraPreview: CameraPreview?
+    private var previewTask: Task<Void, Never>?
+    private var previewStopTask: Task<Void, Never>?
+    private var previewToken: SetupWorkToken?
 
     init(model: AppModel, startAt step: Step) {
         self.model = model; self.step = step; startStep = step
@@ -89,6 +93,7 @@ final class SetupFlow {
     }
     var working: Bool { enrolling || testing || savingPassword || stopping }
     var canGoBack: Bool { stepIndex > 0 && !working && step != .done }
+    private var runtime: HeyMacRuntime? { model.runtime }
 
     func refreshCameraStatus() {
         if AppModel.uiSnapshotMode { cameraAuthorized = true; return }
@@ -106,20 +111,96 @@ final class SetupFlow {
             }
         }
     }
+
+    private var previewSource: FrameSource? { runtime?.camera }
+
     func startPreview() {
-        guard previewTimer == nil, let runtime = model.runtime else { return }
+        guard !closed, !working, previewTimer == nil, previewTask == nil,
+              let source = previewSource else { return }
+        let preview = CameraPreview(camera: source)
+        let token = SetupWorkToken()
+        cameraPreview = preview
+        previewToken = token
+        previewTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                try preview.start(shouldContinue: { token.isActive })
+                guard token.isActive else {
+                    preview.stop()
+                    return
+                }
+                await MainActor.run { [weak self] in
+                    guard let self, !closed, !working, step == .enroll || step == .test else {
+                        preview.stop()
+                        return
+                    }
+                    previewTask = nil
+                    startPreviewTimer(source: source)
+                }
+            } catch {
+                guard token.isActive else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, !closed else { return }
+                    previewTask = nil
+                    cameraPreview = nil
+                    setPreviewError(error)
+                }
+            }
+        }
+    }
+
+    private func startPreviewTimer(source: FrameSource) {
         previewTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let frame = runtime.camera.frame(newerThan: self.previewSequence) else { return }
+                guard let self, let frame = source.frame(newerThan: self.previewSequence) else { return }
                 self.previewSequence = frame.sequence; self.preview = frame.image
             }
         }
     }
-    func stopPreview() { previewTimer?.invalidate(); previewTimer = nil; preview = nil }
+
+    private func setPreviewError(_ error: Error) {
+        let message: String
+        if case CameraCaptureError.noCameraDevice = error {
+            message = "No camera was found. Connect a camera and try again."
+        } else {
+            message = "Camera unavailable. Check Camera access and try again."
+        }
+        if step == .enroll {
+            enrollHint = message
+            enrollHintTone = .warn
+        } else {
+            testMessage = message
+        }
+    }
+
+    func stopPreview() {
+        previewTimer?.invalidate(); previewTimer = nil
+        guard let cameraPreview else { return }
+        previewTask = nil
+        previewToken?.cancel()
+        previewToken = nil
+        previewStopTask = Task.detached(priority: .userInitiated) {
+            cameraPreview.stop()
+        }
+        self.cameraPreview = nil
+        preview = nil
+    }
+
+    /// The worker owns the shared camera between these two calls. This avoids the preview
+    /// wrapper retaining stale ownership after Enroller/FaceVerifier has stopped capture.
+    private func beginCameraWorker() async {
+        stopPreview()
+        await previewStopTask?.value
+        previewStopTask = nil
+    }
+
+    private func resumePreviewAfterWorker() {
+        guard !closed, !working, step == .enroll || step == .test else { return }
+        startPreview()
+    }
 
     func startEnrollment() {
         guard !working else { return }
-        guard let runtime = model.runtime else {
+        guard let runtime else {
             enrollHint = model.startupError ?? "Face recognition is unavailable. Try reopening Hey Mac."
             enrollHintTone = .warn
             return
@@ -128,12 +209,15 @@ final class SetupFlow {
         work?.cancel()
         let token = SetupWorkToken(); work = token
         let session = runtime.makeEnrollmentSession(strictness: model.strictness)
+        let initialError = enrollHintTone == .warn ? enrollHint : nil
         enrollment = session
         enrolling = true; enrollFinished = false; testPassed = false; testMessage = nil
         samplesCaptured = 0; sampleTarget = session.enroller.target
-        enrollHint = "Hold still and look straight at the camera."; enrollHintTone = .neutral
-        startPreview()
+        enrollHint = initialError ?? "Hold still and look straight at the camera."
+        enrollHintTone = .neutral
         worker = Task.detached(priority: .userInitiated) { [weak self] in
+            await self?.beginCameraWorker()
+            guard token.isActive else { return }
             session.enroller.run(shouldContinue: { token.isActive }) { progress in
                 Task { @MainActor [weak self] in
                     guard let self, token.isActive, !closed else { return }
@@ -143,6 +227,7 @@ final class SetupFlow {
             await MainActor.run { [weak self] in
                 guard let self, token.isActive else { return }
                 enrolling = false
+                resumePreviewAfterWorker()
             }
         }
     }
@@ -167,7 +252,7 @@ final class SetupFlow {
     }
     func runTest() {
         guard !working else { return }
-        guard let runtime = model.runtime else {
+        guard let runtime else {
             testMessage = model.startupError ?? "Face recognition is unavailable. Try reopening Hey Mac."
             return
         }
@@ -175,8 +260,11 @@ final class SetupFlow {
         let token = SetupWorkToken(); work = token
         let session = enrollment
         let verifier = session?.verifier ?? runtime.verifier(interactive: true, strictness: model.strictness)
-        testing = true; testMessage = nil; testPassed = false; startPreview()
+        let initialError = testMessage != nil && !testing ? testMessage : nil
+        testing = true; testMessage = initialError; testPassed = false
         worker = Task.detached(priority: .userInitiated) { [weak self] in
+            await self?.beginCameraWorker()
+            guard token.isActive else { return }
             let outcome = verifier.run(timeout: 8, requiredConsecutive: 2, waitForTurn: 1, keepGoing: { token.isActive })
             await MainActor.run { [weak self] in
                 guard let self, token.isActive, !closed else { return }
@@ -191,6 +279,7 @@ final class SetupFlow {
                     }
                 } catch { testMessage = "Could not save face setup. Your previous face data is unchanged. Try again." }
                 model.log.write("setup test: \(outcome.summary)")
+                resumePreviewAfterWorker()
             }
         }
     }

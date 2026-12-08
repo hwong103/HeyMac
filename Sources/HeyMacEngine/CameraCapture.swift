@@ -37,6 +37,34 @@ public enum CameraCaptureError: Error {
     case captureCancelled
 }
 
+/// Owns the camera for a visible setup preview. SetupFlow stops and awaits this owner before
+/// handing the shared camera to an enrollment or verification worker.
+public final class CameraPreview: @unchecked Sendable {
+    private let camera: FrameSource
+    private let lock = NSLock()
+    private var running = false
+
+    public init(camera: FrameSource) {
+        self.camera = camera
+    }
+
+    public var isRunning: Bool {
+        lock.withLock { running }
+    }
+
+    public func start(shouldContinue: () -> Bool = { true }) throws {
+        guard lock.withLock({ !running }) else { return }
+        try camera.start(shouldContinue: shouldContinue)
+        lock.withLock { running = shouldContinue() }
+    }
+
+    public func stop() {
+        guard lock.withLock({ running }) else { return }
+        camera.stop()
+        lock.withLock { running = false }
+    }
+}
+
 /// On-demand camera: runs only while a verification or enrollment needs frames, so the
 /// camera light is off the rest of the time. Frames from the first `warmup` seconds are
 /// dropped — a webcam's auto-exposure starts dark, and those frames made bad enrollments.

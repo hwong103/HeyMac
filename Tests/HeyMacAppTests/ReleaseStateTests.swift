@@ -1,7 +1,23 @@
+import CoreGraphics
 import Foundation
 import Testing
 import HeyMacEngine
 @testable import HeyMacApp
+
+private final class PreviewOwnershipProbe: FrameSource, @unchecked Sendable {
+    private let lock = NSLock()
+    var startError: Error?
+    private var startCount = 0
+    private var stopCount = 0
+    var starts: Int { lock.withLock { startCount } }
+    var stops: Int { lock.withLock { stopCount } }
+    func start() throws {
+        lock.withLock { startCount += 1 }
+        if let startError { throw startError }
+    }
+    func stop() { lock.withLock { stopCount += 1 } }
+    func frame(newerThan sequence: Int) -> (image: CGImage, sequence: Int)? { nil }
+}
 
 /// Runs the actual UI state/route code without a runtime, camera, credentials, or saved-setting writes.
 @MainActor @Suite(.serialized)
@@ -170,6 +186,21 @@ struct ReleaseStateTests {
         #expect(!flow.testing)
         #expect(flow.testMessage != nil)
     }
+
+    @Test func cameraPreviewOwnershipStopsWithoutTakingAnotherOwner() {
+        let camera = PreviewOwnershipProbe()
+        let preview = CameraPreview(camera: camera)
+        try? preview.start()
+        #expect(camera.starts == 1)
+        preview.stop()
+        #expect(camera.stops == 1)
+
+        camera.startError = CameraCaptureError.noCameraDevice
+        try? preview.start()
+        #expect(camera.starts == 2)
+        #expect(camera.stops == 1)
+    }
+
     @Test func allReadinessCombinationsRespectProtectionInvariants() throws {
         let flags = ["lock-off", "apps-off", "no-face", "paused", "camera-denied", "accessibility-denied", "password-missing", "password-rejected", "empty-apps", "engine-error", "face-setup"]
         for mask in 0..<(1 << flags.count) {
