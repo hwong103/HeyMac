@@ -54,8 +54,15 @@ public final class CameraPreview: @unchecked Sendable {
 
     public func start(shouldContinue: () -> Bool = { true }) throws {
         guard lock.withLock({ !running }) else { return }
-        try camera.start(shouldContinue: shouldContinue)
-        lock.withLock { running = shouldContinue() }
+        lock.withLock { running = true }
+        do {
+            try camera.start(shouldContinue: shouldContinue)
+            guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
+        } catch {
+            camera.stop()
+            lock.withLock { running = false }
+            throw error
+        }
     }
 
     public func stop() {

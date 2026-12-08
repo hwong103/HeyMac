@@ -198,7 +198,7 @@ struct ReleaseStateTests {
         camera.startError = CameraCaptureError.noCameraDevice
         try? preview.start()
         #expect(camera.starts == 2)
-        #expect(camera.stops == 1)
+        #expect(camera.stops == 2)
     }
 
     @Test func allReadinessCombinationsRespectProtectionInvariants() throws {
