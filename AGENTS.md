@@ -21,3 +21,17 @@ scripts/release.sh VERSION --publish
 The first release-script run is the build preflight; publish only if it succeeds, using the same merged commit and versioned release notes. Confirm the published tag, DMG, and appcast, and report any ad-hoc code-signing or permission-reset risk clearly.
 
 Stop and report the specific blocker if a required check or review fails, the Sparkle signing key is missing or mismatched, the version tag already exists, or another external condition makes a safe release impossible. Do not represent unavailable device testing as passed; finish all other authorized checks and state the remaining gap.
+
+<!-- repo-guardrails:start -->
+## Delivery workflow
+
+Delivery uses a topic branch and pull request for the default branch main.
+
+1. Fetch the current default branch before editing.
+2. Create a `feat/`, `fix/`, or `chore/` branch for the change.
+3. Run the repository's verification commands before publishing.
+4. Push the topic branch and open a pull request with runtime and visual evidence where applicable.
+5. Wait for checks and user approval, then merge through GitHub.
+
+The pre-push hook rejects local pushes to main. GitHub PR merges use the reviewed commit and remain available.
+<!-- repo-guardrails:end -->
