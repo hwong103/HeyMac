@@ -26,7 +26,7 @@ rounds: 1
 - Branch: fix/settings-camera-preview
 - Base: ec7c921f2f8f60d93fdcbcd936b7bb1a3d918fc3
 - Baseline: swift build and swift test passed at base.
-- Head: cf3c55d7c3b05d42de824d47426f2c119cde9e87
+- Head: dec1c98
 
 ## Review lanes
 
@@ -55,9 +55,9 @@ rounds: 1
 ## Handoff
 
 - Where: worktree above
-- Head SHA: cf3c55d7c3b05d42de824d47426f2c119cde9e87
+- Head SHA: dec1c98
 - Checks observed: build and full test suite pass
 - PR body: pending
 - Review comments: pending
-- Waiting on: exact-head review and live MBP camera validation
+- Waiting on: live MBP camera validation; release checks
 - Next action: commit, review exact head, open PR, merge, publish 1.0.12
