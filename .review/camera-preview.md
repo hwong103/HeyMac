@@ -3,7 +3,7 @@
 <!-- review-ready
 status: review-complete
 base_sha: ec7c921f2f8f60d93fdcbcd936b7bb1a3d918fc3
-head_sha: cf3c55d7c3b05d42de824d47426f2c119cde9e87
+head_sha: 32dddcaa0b459c13076141c1d21088f05600dce3
 verification: pass (swift build; swift test: 77 engine, 42 core, 25 app; git diff --check)
 ui_verification: blocked (native macOS camera unavailable on this host; setup screenshots inspected)
 simplify: pass (ownership reduced to one CameraPreview and no worker-side preview restart)
@@ -50,7 +50,7 @@ rounds: 1
 | F2 | high | Failed preview start must not stop another owner | met | test: `cameraPreviewOwnershipStopsWithoutTakingAnotherOwner` |
 | F3 | medium | Camera startup must not run on main actor | met | preview is a detached task and polls frames on main |
 | F4 | medium | Enrollment errors must be visible | met | `setPreviewError` routes to `enrollHint` on enrollment |
-| F5 | medium | Full flow regression coverage | met | test: ; live hardware remains unverified |
+| F5 | medium | Full flow regression coverage | met | test: `cancelledPreviewStartReleasesOwnedCamera`; live hardware remains unverified |
 
 ## Handoff
 
