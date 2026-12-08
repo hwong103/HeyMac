@@ -4,13 +4,13 @@ import CoreGraphics
 import Observation
 import SwiftUI
 import HeyMacCore
-import HeyMacEngine
+@preconcurrency import HeyMacEngine
 
 private final class SetupWorkToken: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
-    var isActive: Bool { lock.lock(); defer { lock.unlock() }; return !cancelled }
-    func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    var isActive: Bool { lock.withLock { !cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
 }
 
 /// Conditional setup, with cancellable capture and an encrypted, uncommitted replacement identity.
@@ -57,8 +57,11 @@ final class SetupFlow {
     var appSearch = ""
     var availableApps: [InstalledApp] = []
     var preview: CGImage?
-    private var previewTimer: Timer?
     private var previewSequence = 0
+    private var previewTimer: Timer?
+    private var previewOwner: CameraPreview?
+    private var previewToken: SetupWorkToken?
+    private var previewStartTask: Task<Void, Never>?
 
     init(model: AppModel, startAt step: Step) {
         self.model = model; self.step = step; startStep = step
@@ -97,6 +100,7 @@ final class SetupFlow {
         cameraDenied = status == .denied || status == .restricted
         model.refreshSystemState()
     }
+
     func requestCamera() {
         AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
             DispatchQueue.main.async { [weak self] in
@@ -106,16 +110,120 @@ final class SetupFlow {
             }
         }
     }
+
+    private var showsCameraPreview: Bool {
+        !closed && !working && (step == .enroll || step == .test)
+    }
+
     func startPreview() {
-        guard previewTimer == nil, let runtime = model.runtime else { return }
-        previewTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let frame = runtime.camera.frame(newerThan: self.previewSequence) else { return }
-                self.previewSequence = frame.sequence; self.preview = frame.image
+        guard showsCameraPreview, let camera = model.runtime?.camera else { return }
+        if let previewOwner, previewOwner.isRunning {
+            startPreviewTimer(camera: camera)
+            return
+        }
+        if previewStartTask != nil { return }
+        let owner = CameraPreview(camera: camera)
+        let token = SetupWorkToken()
+        previewOwner = owner
+        previewToken = token
+        previewStartTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let failure: Error?
+            do {
+                try owner.start(shouldContinue: { token.isActive })
+                failure = nil
+            } catch {
+                // Cancellation can arrive after the session starts. The owner is the only
+                // component allowed to release capture for this attempt.
+                owner.stop()
+                failure = error
+            }
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.finishPreviewStart(owner: owner, token: token, camera: camera, failure: failure)
             }
         }
     }
-    func stopPreview() { previewTimer?.invalidate(); previewTimer = nil; preview = nil }
+
+    private func finishPreviewStart(owner: CameraPreview, token: SetupWorkToken, camera: FrameSource, failure: Error?) {
+        if previewOwner === owner { previewOwner = nil }
+        if previewToken === token { previewToken = nil }
+        if previewStartTask != nil { previewStartTask = nil }
+        guard token.isActive, !closed else {
+            owner.stop()
+            return
+        }
+        if let failure {
+            setPreviewError(failure)
+            return
+        }
+        guard owner.isRunning, showsCameraPreview else {
+            owner.stop()
+            return
+        }
+        previewOwner = owner
+        startPreviewTimer(camera: camera)
+    }
+
+    private func startPreviewTimer(camera: FrameSource) {
+        guard previewTimer == nil else { return }
+        previewTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let frame = camera.frame(newerThan: self.previewSequence) else { return }
+                self.previewSequence = frame.sequence
+                self.preview = frame.image
+            }
+        }
+    }
+
+    private func setPreviewError(_ error: Error) {
+        let message: String
+        if case CameraCaptureError.noCameraDevice = error {
+            message = "No camera was found. Connect a camera and try again."
+        } else {
+            message = "Camera unavailable. Check Camera access and try again."
+        }
+        if step == .enroll {
+            enrollHint = message
+            enrollHintTone = .warn
+        } else {
+            testMessage = message
+        }
+    }
+
+    private func stopPreview() {
+        previewTimer?.invalidate()
+        previewTimer = nil
+        preview = nil
+        previewToken?.cancel()
+        previewToken = nil
+        previewStartTask?.cancel()
+        previewStartTask = nil
+        previewSequence = 0
+    }
+
+    private func stopPreviewOwner() {
+        stopPreview()
+        previewOwner?.stop()
+        previewOwner = nil
+    }
+
+    private func beginCameraWorker() async {
+        await stopPreviewForWorker()
+    }
+
+    private func stopPreviewForWorker() async {
+        stopPreview()
+        let startTask = previewStartTask
+        previewStartTask = nil
+        await startTask?.value
+        previewOwner?.stop()
+        previewOwner = nil
+    }
+
+    private func resumePreviewIfVisible() {
+        guard showsCameraPreview else { return }
+        startPreview()
+    }
 
     func startEnrollment() {
         guard !working else { return }
@@ -126,14 +234,19 @@ final class SetupFlow {
         }
         model.beginFaceSetup()
         work?.cancel()
-        let token = SetupWorkToken(); work = token
+        let token = SetupWorkToken()
+        work = token
         let session = runtime.makeEnrollmentSession(strictness: model.strictness)
+        let previousHint = enrollHint
+        let previousTone = enrollHintTone
         enrollment = session
         enrolling = true; enrollFinished = false; testPassed = false; testMessage = nil
         samplesCaptured = 0; sampleTarget = session.enroller.target
-        enrollHint = "Hold still and look straight at the camera."; enrollHintTone = .neutral
-        startPreview()
+        enrollHint = previousHint.isEmpty ? "Hold still and look straight at the camera." : previousHint
+        enrollHintTone = previousTone
         worker = Task.detached(priority: .userInitiated) { [weak self] in
+            await self?.beginCameraWorker()
+            guard token.isActive else { return }
             session.enroller.run(shouldContinue: { token.isActive }) { progress in
                 Task { @MainActor [weak self] in
                     guard let self, token.isActive, !closed else { return }
@@ -141,11 +254,13 @@ final class SetupFlow {
                 }
             }
             await MainActor.run { [weak self] in
-                guard let self, token.isActive else { return }
+                guard let self, token.isActive, !closed else { return }
                 enrolling = false
+                resumePreviewIfVisible()
             }
         }
     }
+
     private func apply(_ progress: EnrollmentProgress) {
         switch progress {
         case .sampleCaptured(let count, let target, _):
@@ -162,9 +277,11 @@ final class SetupFlow {
                 guard !Task.isCancelled, let self, !closed, step == .enroll else { return }
                 advance()
             }
-        case .failed(let message): enrollHint = message; enrollHintTone = .warn
+        case .failed(let message):
+            enrollHint = message; enrollHintTone = .warn
         }
     }
+
     func runTest() {
         guard !working else { return }
         guard let runtime = model.runtime else {
@@ -172,11 +289,14 @@ final class SetupFlow {
             return
         }
         model.beginFaceSetup()
-        let token = SetupWorkToken(); work = token
+        let token = SetupWorkToken()
+        work = token
         let session = enrollment
         let verifier = session?.verifier ?? runtime.verifier(interactive: true, strictness: model.strictness)
-        testing = true; testMessage = nil; testPassed = false; startPreview()
+        testing = true; testMessage = nil; testPassed = false
         worker = Task.detached(priority: .userInitiated) { [weak self] in
+            await self?.beginCameraWorker()
+            guard token.isActive else { return }
             let outcome = verifier.run(timeout: 8, requiredConsecutive: 2, waitForTurn: 1, keepGoing: { token.isActive })
             await MainActor.run { [weak self] in
                 guard let self, token.isActive, !closed else { return }
@@ -189,11 +309,15 @@ final class SetupFlow {
                     } else {
                         testMessage = outcome.failure ?? "Face not recognized. Face the camera in even lighting, then try again."
                     }
-                } catch { testMessage = "Could not save face setup. Your previous face data is unchanged. Try again." }
+                } catch {
+                    testMessage = "Could not save face setup. Your previous face data is unchanged. Try again."
+                }
                 model.log.write("setup test: \(outcome.summary)")
+                resumePreviewIfVisible()
             }
         }
     }
+
     func cancelWork() {
         guard !stopping else { return }
         if enrolling || testing {
@@ -206,6 +330,7 @@ final class SetupFlow {
         enrollHint = "Capture stopped. You can try again."; enrollHintTone = .neutral
         testMessage = "Recognition stopped. You can try again."
     }
+
     func saveLoginPassword() {
         guard !savingPassword else { return }
         guard !password.isEmpty else { passwordMessage = "Enter your Mac login password."; return }
@@ -221,6 +346,7 @@ final class SetupFlow {
             advance()
         }
     }
+
     func restartEnrollment() {
         guard !working else { return }
         if standaloneTest { close(); model.reEnroll(); return }
@@ -228,34 +354,60 @@ final class SetupFlow {
         enrollFinished = false; samplesCaptured = 0; enrollHint = ""; testPassed = false; testMessage = nil
         step = .enroll; startPreview()
     }
+
     func back() {
         guard canGoBack else { return }
         move(to: activeSteps[stepIndex - 1])
     }
+
     func advance() {
         guard let index = activeSteps.firstIndex(of: step), index + 1 < activeSteps.count else { return }
         move(to: activeSteps[index + 1])
     }
+
     private func move(to next: Step) {
-        advanceTask?.cancel(); step = next
-        if next == .enroll || next == .test { startPreview() } else { stopPreview() }
+        advanceTask?.cancel()
+        step = next
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await stopPreviewForWorker()
+            resumePreviewIfVisible()
+        }
         if next == .apps { availableApps = InstalledApps.scan() }
     }
+
     func finishLater() { cancelWork(); finish() }
+
     func finish() {
         guard !closed else { return }
         if startStep == .welcome {
-            if wantsLockScreen && model.setupComplete && model.cameraAuthorized && model.accessibilityTrusted && model.hasSavedPassword { model.setLockScreenEnabled(true) }
-            if wantsAppLock && !model.appLockApps.isEmpty { model.setAppLockEnabled(true) }
+            if wantsLockScreen && model.setupComplete && model.cameraAuthorized && model.accessibilityTrusted && model.hasSavedPassword {
+                model.setLockScreenEnabled(true)
+            }
+            if wantsAppLock && !model.appLockApps.isEmpty {
+                model.setAppLockEnabled(true)
+            }
         }
         model.finishSetup()
         model.openSettings()
     }
+
     func close() { model.windows.close(id: "setup") }
+
     func teardown() {
         guard !closed else { return }
-        closed = true; work?.cancel(); advanceTask?.cancel(); passwordTask?.cancel(); stopPreview()
-        enrollment = nil; password = ""; passwordConfirm = ""
+        closed = true
+        work?.cancel()
+        work = nil
+        advanceTask?.cancel()
+        passwordTask?.cancel()
+        stopPreviewOwner()
+        let runningWorker = worker
+        self.worker = nil
+        Task { @MainActor in _ = await runningWorker?.value }
+        enrollment = nil
+        password = ""
+        passwordConfirm = ""
         model.endFaceSetup()
     }
 }
