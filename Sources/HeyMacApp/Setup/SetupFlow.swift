@@ -60,8 +60,8 @@ final class SetupFlow {
     private var previewSequence = 0
     private var previewTimer: Timer?
     private var previewOwner: CameraPreview?
-    private var previewToken: SetupWorkToken?
     private var previewStartTask: Task<Void, Never>?
+    private var previewCancellation: SetupWorkToken?
 
     init(model: AppModel, startAt step: Step) {
         self.model = model; self.step = step; startStep = step
@@ -125,7 +125,7 @@ final class SetupFlow {
         let owner = CameraPreview(camera: camera)
         let token = SetupWorkToken()
         previewOwner = owner
-        previewToken = token
+        previewCancellation = token
         previewStartTask = Task.detached(priority: .userInitiated) { [weak self] in
             let failure: Error?
             do {
@@ -138,16 +138,19 @@ final class SetupFlow {
                 failure = error
             }
             await MainActor.run { [weak self] in
-                guard let self else { return }
+                guard let self, previewCancellation === token else {
+                    owner.stop()
+                    return
+                }
                 self.finishPreviewStart(owner: owner, token: token, camera: camera, failure: failure)
             }
         }
     }
 
     private func finishPreviewStart(owner: CameraPreview, token: SetupWorkToken, camera: FrameSource, failure: Error?) {
-        if previewOwner === owner { previewOwner = nil }
-        if previewToken === token { previewToken = nil }
-        if previewStartTask != nil { previewStartTask = nil }
+        previewCancellation = nil
+        previewStartTask = nil
+        previewOwner = nil
         guard token.isActive, !closed else {
             owner.stop()
             return
@@ -190,34 +193,29 @@ final class SetupFlow {
         }
     }
 
-    private func stopPreview() {
+    private func stopPreviewTimer() {
         previewTimer?.invalidate()
         previewTimer = nil
         preview = nil
-        previewToken?.cancel()
-        previewToken = nil
-        previewStartTask?.cancel()
-        previewStartTask = nil
         previewSequence = 0
     }
 
-    private func stopPreviewOwner() {
-        stopPreview()
+    /// Serialize cancellation with startup. The task handle remains reachable until the
+    /// detached start has finished, so worker handoff and teardown cannot overlap capture.
+    private func stopPreviewOwner() async {
+        previewCancellation?.cancel()
+        previewCancellation = nil
+        stopPreviewTimer()
+        if let startTask = previewStartTask {
+            await startTask.value
+        }
+        previewStartTask = nil
         previewOwner?.stop()
         previewOwner = nil
     }
 
     private func beginCameraWorker() async {
-        await stopPreviewForWorker()
-    }
-
-    private func stopPreviewForWorker() async {
-        stopPreview()
-        let startTask = previewStartTask
-        previewStartTask = nil
-        await startTask?.value
-        previewOwner?.stop()
-        previewOwner = nil
+        await stopPreviewOwner()
     }
 
     private func resumePreviewIfVisible() {
@@ -370,7 +368,7 @@ final class SetupFlow {
         step = next
         Task { @MainActor [weak self] in
             guard let self else { return }
-            await stopPreviewForWorker()
+            await stopPreviewOwner()
             resumePreviewIfVisible()
         }
         if next == .apps { availableApps = InstalledApps.scan() }
@@ -401,10 +399,12 @@ final class SetupFlow {
         work = nil
         advanceTask?.cancel()
         passwordTask?.cancel()
-        stopPreviewOwner()
         let runningWorker = worker
         self.worker = nil
-        Task { @MainActor in _ = await runningWorker?.value }
+        Task { @MainActor [weak self] in
+            await self?.stopPreviewOwner()
+            _ = await runningWorker?.value
+        }
         enrollment = nil
         password = ""
         passwordConfirm = ""
