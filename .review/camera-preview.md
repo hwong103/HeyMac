@@ -3,7 +3,7 @@
 <!-- review-ready
 status: review-complete
 base_sha: ec7c921f2f8f60d93fdcbcd936b7bb1a3d918fc3
-head_sha: PENDING
+head_sha: a9cce47a9464a69855dd58115aadd846b4567dd3
 verification: pass (swift build; swift test: 77 engine, 42 core, 25 app; git diff --check)
 ui_verification: blocked (native macOS camera unavailable on this host; setup screenshots inspected)
 simplify: pass (ownership reduced to one CameraPreview and no worker-side preview restart)
@@ -26,7 +26,7 @@ rounds: 1
 - Branch: fix/settings-camera-preview
 - Base: ec7c921f2f8f60d93fdcbcd936b7bb1a3d918fc3
 - Baseline: swift build and swift test passed at base.
-- Head: PENDING
+- Head: a9cce47a9464a69855dd58115aadd846b4567dd3
 
 ## Review lanes
 
@@ -55,7 +55,7 @@ rounds: 1
 ## Handoff
 
 - Where: worktree above
-- Head SHA: PENDING
+- Head SHA: a9cce47a9464a69855dd58115aadd846b4567dd3
 - Checks observed: build and full test suite pass
 - PR body: pending
 - Review comments: pending
