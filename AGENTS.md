@@ -22,6 +22,15 @@ The first release-script run is the build preflight; publish only if it succeeds
 
 Stop and report the specific blocker if a required check or review fails, the Sparkle signing key is missing or mismatched, the version tag already exists, or another external condition makes a safe release impossible. Do not represent unavailable device testing as passed; finish all other authorized checks and state the remaining gap.
 
+## Camera lifecycle checks
+
+Changes that touch camera discovery, preview, enrollment, verification capture, sleep/wake handling, or clamshell support must preserve these requirements:
+
+- Rebuild the capture input and output for every start so a camera that re-enumerates after sleep, dock wake, or reconnect cannot leave a stale no-frame session.
+- Wait for a real first frame with a bounded first-frame timeout. If no frame arrives, rebuild once and retry before surfacing an actionable camera error.
+- Include a regression test for repeated start/stop and recovery after a failed camera start.
+- Report a build-only pass as local verification, not proof that the camera works on the target MacBook Pro.
+
 <!-- repo-guardrails:start -->
 ## Delivery workflow
 

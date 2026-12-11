@@ -31,10 +31,27 @@ public extension FrameSource {
     }
 }
 
-public enum CameraCaptureError: Error {
+public enum CameraCaptureError: LocalizedError {
     case noCameraDevice
     case inputCreationFailed
+    case outputCreationFailed
     case captureCancelled
+    case firstFrameTimedOut
+
+    public var errorDescription: String? {
+        switch self {
+        case .noCameraDevice:
+            return "No camera was found."
+        case .inputCreationFailed:
+            return "The selected camera could not be opened."
+        case .outputCreationFailed:
+            return "The camera did not provide a video stream."
+        case .captureCancelled:
+            return "Camera startup was cancelled."
+        case .firstFrameTimedOut:
+            return "The camera started but did not provide a frame."
+        }
+    }
 }
 
 /// Owns the camera for a visible setup preview. SetupFlow stops and awaits this owner before
@@ -88,16 +105,21 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     private let sessionLock = NSLock()
     private let frameLock = NSLock()
     private let warmup: TimeInterval
+    private let firstFrameTimeout: TimeInterval
     private let settings: EngineSettings
     private let minFrameInterval: TimeInterval = 0.1
-    private var configured = false
     private var startedAt = Date.distantFuture
     private var lastConverted = Date.distantPast
     private var latest: (image: CGImage, sequence: Int)?
     private var sequence = 0
 
-    public init(warmup: TimeInterval = 0.4, settings: EngineSettings = EngineSettings()) {
+    public init(
+        warmup: TimeInterval = 0.4,
+        firstFrameTimeout: TimeInterval = 2,
+        settings: EngineSettings = EngineSettings()
+    ) {
         self.warmup = warmup
+        self.firstFrameTimeout = firstFrameTimeout
         self.settings = settings
     }
 
@@ -109,43 +131,86 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
         sessionLock.lock()
         defer { sessionLock.unlock() }
         guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
-        if !configured || session.inputs.isEmpty {
-            // Re-enumerate on every start: AVFoundation device objects can become stale after dock wake.
-            if configured {
-                session.beginConfiguration()
-                session.inputs.forEach(session.removeInput)
-                session.commitConfiguration()
-                configured = false
-            }
-            var device: AVCaptureDevice
-            if let discovered = discoveredDevice() {
-                device = discovered
-            } else {
-                // Give dock-attached cameras a bounded window to re-enumerate after wake.
-                let deadline = Date().addingTimeInterval(3)
-                var found: AVCaptureDevice?
-                while Date() < deadline {
-                    guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
-                    Thread.sleep(forTimeInterval: 0.15)
-                    found = discoveredDevice()
-                    if found != nil { break }
-                }
-                guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
-                guard let found else { throw CameraCaptureError.noCameraDevice }
-                device = found
-            }
-            try configure(device)
-            configured = true
-        }
+        if session.isRunning { session.stopRunning() }
+        resetSessionTopology()
+
+        var device = try waitForDevice(shouldContinue: shouldContinue)
+        try configure(device)
         frameLock.withLock {
             latest = nil
             startedAt = Date()
+            lastConverted = .distantPast
         }
         guard shouldContinue() else {
-            frameLock.withLock { latest = nil; startedAt = .distantFuture }
+            stopRunningLocked()
             throw CameraCaptureError.captureCancelled
         }
-        if !session.isRunning { session.startRunning() }
+        session.startRunning()
+
+        do {
+            try waitForFirstFrame(shouldContinue: shouldContinue)
+        } catch CameraCaptureError.firstFrameTimedOut {
+            // A dock wake can leave the first session object connected but unable to
+            // deliver samples. Rebuild once with a freshly discovered device before
+            // surfacing failure, so the next user action is not required.
+            stopRunningLocked()
+            resetSessionTopology()
+            do {
+                device = try waitForDevice(shouldContinue: shouldContinue)
+                try configure(device)
+                frameLock.withLock {
+                    latest = nil
+                    startedAt = Date()
+                    lastConverted = .distantPast
+                }
+                guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
+                session.startRunning()
+                try waitForFirstFrame(shouldContinue: shouldContinue)
+            } catch {
+                stopRunningLocked()
+                throw error
+            }
+        } catch {
+            stopRunningLocked()
+            throw error
+        }
+    }
+
+    private func waitForDevice(shouldContinue: () -> Bool) throws -> AVCaptureDevice {
+        if let discovered = discoveredDevice() { return discovered }
+
+        // Give dock-attached cameras a bounded window to re-enumerate after wake.
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
+            Thread.sleep(forTimeInterval: 0.15)
+            if let discovered = discoveredDevice() { return discovered }
+        }
+        guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
+        throw CameraCaptureError.noCameraDevice
+    }
+
+    private func waitForFirstFrame(shouldContinue: () -> Bool) throws {
+        let deadline = Date().addingTimeInterval(firstFrameTimeout)
+        while Date() < deadline {
+            guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
+            if frameLock.withLock({ latest != nil }) { return }
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        throw CameraCaptureError.firstFrameTimedOut
+    }
+
+    /// Every capture run gets a new device input and data output. Keeping either object
+    /// across sleep, clamshell, or USB reconnects can leave the session "running" without
+    /// samples because AVFoundation may retain a stale device connection.
+    private func resetSessionTopology() {
+        session.beginConfiguration()
+        for case let output as AVCaptureVideoDataOutput in session.outputs {
+            output.setSampleBufferDelegate(nil, queue: nil)
+        }
+        session.inputs.forEach(session.removeInput)
+        session.outputs.forEach(session.removeOutput)
+        session.commitConfiguration()
     }
 
     private func discoveredDevice() -> AVCaptureDevice? {
@@ -157,17 +222,20 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     }
 
     private func configure(_ device: AVCaptureDevice) throws {
-            guard let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
-                throw CameraCaptureError.inputCreationFailed
-            }
-            session.beginConfiguration()
-            if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
-            session.addInput(input)
-            let output = AVCaptureVideoDataOutput()
-            output.alwaysDiscardsLateVideoFrames = true
-            output.setSampleBufferDelegate(self, queue: queue)
-            if session.canAddOutput(output) { session.addOutput(output) }
-            session.commitConfiguration()
+        guard let input = try? AVCaptureDeviceInput(device: device) else {
+            throw CameraCaptureError.inputCreationFailed
+        }
+        let output = AVCaptureVideoDataOutput()
+        output.alwaysDiscardsLateVideoFrames = true
+        output.setSampleBufferDelegate(self, queue: queue)
+
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        guard session.canAddInput(input) else { throw CameraCaptureError.inputCreationFailed }
+        session.addInput(input)
+        if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
+        guard session.canAddOutput(output) else { throw CameraCaptureError.outputCreationFailed }
+        session.addOutput(output)
     }
 
     public static var availableCameras: [(id: String, name: String, external: Bool)] {
@@ -178,6 +246,10 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     public func stop() {
         sessionLock.lock()
         defer { sessionLock.unlock() }
+        stopRunningLocked()
+    }
+
+    private func stopRunningLocked() {
         if session.isRunning { session.stopRunning() }
         frameLock.withLock {
             latest = nil

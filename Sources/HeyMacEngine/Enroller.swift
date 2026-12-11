@@ -56,7 +56,7 @@ public final class Enroller {
         do {
             try frames.start()
         } catch {
-            onProgress(.failed("Camera unavailable: \(error)"))
+            onProgress(.failed("Camera unavailable: \(error.localizedDescription)"))
             return false
         }
         defer { frames.stop() }

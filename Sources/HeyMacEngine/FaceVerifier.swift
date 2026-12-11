@@ -85,7 +85,7 @@ public final class FaceVerifier: FaceMatching, @unchecked Sendable {
             try camera.start(shouldContinue: keepGoing)
         } catch {
             if !keepGoing() { return outcome }
-            outcome.failure = "camera unavailable: \(error)"
+            outcome.failure = "camera unavailable: \(error.localizedDescription)"
             return outcome
         }
         defer { camera.stop() }
