@@ -80,12 +80,17 @@ public final class FaceVerifier: FaceMatching, @unchecked Sendable {
 
         guard keepGoing() else { return outcome }
 
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
         do {
-            try camera.start(shouldContinue: keepGoing)
+            try camera.start(shouldContinue: {
+                keepGoing() && ProcessInfo.processInfo.systemUptime < deadline
+            }, deadline: deadline)
         } catch {
             if !keepGoing() { return outcome }
-            outcome.failure = "camera unavailable: \(error)"
+            camera.stop()
+            outcome.failure = ProcessInfo.processInfo.systemUptime >= deadline
+                ? "camera startup timed out"
+                : "camera unavailable: \(error.localizedDescription)"
             return outcome
         }
         defer { camera.stop() }
@@ -94,7 +99,7 @@ public final class FaceVerifier: FaceMatching, @unchecked Sendable {
         outcome.matchThreshold = pipeline.config.matchThreshold
         var consecutive = 0
         var wrongStreak = 0
-        while Date() < deadline, keepGoing() {
+        while ProcessInfo.processInfo.systemUptime < deadline, keepGoing() {
             guard let frame = camera.frame(newerThan: lastSequence) else {
                 Thread.sleep(forTimeInterval: 0.03)
                 continue
@@ -110,6 +115,10 @@ public final class FaceVerifier: FaceMatching, @unchecked Sendable {
                 if !evaluation.isMatch { outcome.wrongFaceFrames += 1 }
                 outcome.longestWrongStreak = max(outcome.longestWrongStreak, wrongStreak)
                 if consecutive >= requiredConsecutive {
+                    guard ProcessInfo.processInfo.systemUptime < deadline else {
+                        outcome.failure = "face verification timed out"
+                        return outcome
+                    }
                     outcome.matched = true
                     return outcome
                 }

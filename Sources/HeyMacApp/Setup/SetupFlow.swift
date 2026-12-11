@@ -182,6 +182,8 @@ final class SetupFlow {
         let message: String
         if case CameraCaptureError.noCameraDevice = error {
             message = "No camera was found. Connect a camera and try again."
+        } else if case CameraCaptureError.firstFrameTimedOut = error {
+            message = "The camera connected but did not start. Reconnect it or choose another camera, then try again."
         } else {
             message = "Camera unavailable. Check Camera access and try again."
         }
