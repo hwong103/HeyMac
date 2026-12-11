@@ -214,7 +214,7 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
                 throw CameraCaptureError.captureCancelled
             }
             let remaining = min(retryDeadline, deadline ?? retryDeadline) - ProcessInfo.processInfo.systemUptime
-            guard remaining > 0 else { throw CameraCaptureError.captureCancelled }
+            guard remaining > 0 else { break }
             Thread.sleep(forTimeInterval: min(0.15, remaining))
             if let discovered = discoveredDevice() { return discovered }
         }
@@ -232,7 +232,7 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
             }
             if frameLock.withLock({ latest != nil }) { return }
             let remaining = min(frameDeadline, deadline ?? frameDeadline) - ProcessInfo.processInfo.systemUptime
-            guard remaining > 0 else { throw CameraCaptureError.captureCancelled }
+            guard remaining > 0 else { break }
             Thread.sleep(forTimeInterval: min(0.03, remaining))
         }
         guard shouldContinue(), deadline.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
