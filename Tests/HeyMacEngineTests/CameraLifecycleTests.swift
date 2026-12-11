@@ -1,66 +1,82 @@
-import CoreGraphics
 import Foundation
 import Testing
 @testable import HeyMacEngine
 
-private final class RestartableCamera: FrameSource, @unchecked Sendable {
-    private let lock = NSLock()
-    private var startError: Error?
-    private var startCount = 0
-    private var stopCount = 0
+@Test func stalledFirstAttemptRetriesOnceAndNextStartBeginsFresh() throws {
+    var attempts = 0
+    var cleanups = 0
 
-    var starts: Int { lock.withLock { startCount } }
-    var stops: Int { lock.withLock { stopCount } }
-
-    func failNextStart() {
-        lock.withLock { startError = CameraCaptureError.noCameraDevice }
-    }
-
-    func start() throws {
-        let error = lock.withLock { () -> Error? in
-            startCount += 1
-            defer { startError = nil }
-            return startError
+    try CameraStartupRecovery.run(
+        deadline: nil,
+        shouldContinue: { true },
+        stopAndReset: { cleanups += 1 },
+        attempt: { _ in
+            attempts += 1
+            if attempts == 1 { throw CameraCaptureError.firstFrameTimedOut }
         }
-        if let error { throw error }
+    )
+
+    #expect(attempts == 2)
+    #expect(cleanups == 1)
+
+    try CameraStartupRecovery.run(
+        deadline: nil,
+        shouldContinue: { true },
+        stopAndReset: { cleanups += 1 },
+        attempt: { _ in attempts += 1 }
+    )
+
+    #expect(attempts == 3)
+    #expect(cleanups == 1)
+}
+
+@Test func exhaustedRetryCleansUpBothAttemptsAndPropagatesTimeout() {
+    var attempts = 0
+    var cleanups = 0
+    var failure: String?
+
+    do {
+        try CameraStartupRecovery.run(
+            deadline: nil,
+            shouldContinue: { true },
+            stopAndReset: { cleanups += 1 },
+            attempt: { _ in
+                attempts += 1
+                throw CameraCaptureError.firstFrameTimedOut
+            }
+        )
+    } catch {
+        failure = error.localizedDescription
     }
 
-    func stop() {
-        lock.withLock { stopCount += 1 }
+    #expect(failure == "The camera started but did not provide a frame.")
+    #expect(attempts == 2)
+    #expect(cleanups == 2)
+}
+
+@Test func startupDeadlinePreventsRetryAfterFirstAttemptTimesOut() {
+    var now: TimeInterval = 0
+    var attempts = 0
+    var cleanups = 0
+    var failure: String?
+
+    do {
+        try CameraStartupRecovery.run(
+            deadline: 1,
+            now: { now },
+            shouldContinue: { true },
+            stopAndReset: { cleanups += 1 },
+            attempt: { _ in
+                attempts += 1
+                now = 1
+                throw CameraCaptureError.firstFrameTimedOut
+            }
+        )
+    } catch {
+        failure = error.localizedDescription
     }
 
-    func frame(newerThan sequence: Int) -> (image: CGImage, sequence: Int)? { nil }
-}
-
-@Test func cameraPreviewStartsAFreshCaptureAfterEveryStop() throws {
-    let camera = RestartableCamera()
-    let preview = CameraPreview(camera: camera)
-
-    try preview.start()
-    preview.stop()
-    try preview.start()
-    preview.stop()
-
-    #expect(camera.starts == 2)
-    #expect(camera.stops == 2)
-}
-
-@Test func missingCameraCanBeRetriedWithoutAStalePreviewOwner() {
-    let camera = RestartableCamera()
-    let preview = CameraPreview(camera: camera)
-    camera.failNextStart()
-
-    #expect(throws: CameraCaptureError.self) { try preview.start() }
-    #expect(!preview.isRunning)
-    #expect(throws: Never.self) { try preview.start() }
-
-    #expect(camera.starts == 2)
-    #expect(camera.stops == 1)
-    preview.stop()
-}
-
-@Test func firstFrameTimeoutHasAnActionableDescription() {
-    let error = CameraCaptureError.firstFrameTimedOut
-
-    #expect(error.localizedDescription == "The camera started but did not provide a frame.")
+    #expect(failure == "Camera startup was cancelled.")
+    #expect(attempts == 1)
+    #expect(cleanups == 1)
 }

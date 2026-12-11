@@ -19,6 +19,7 @@ public enum CameraSelection {
 public protocol FrameSource: AnyObject {
     func start() throws
     func start(shouldContinue: () -> Bool) throws
+    func start(shouldContinue: () -> Bool, deadline: TimeInterval?) throws
     func stop()
     /// The newest available frame, if its sequence number is greater than `sequence`.
     func frame(newerThan sequence: Int) -> (image: CGImage, sequence: Int)?
@@ -28,6 +29,10 @@ public extension FrameSource {
     func start(shouldContinue: () -> Bool) throws {
         guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
         try start()
+    }
+
+    func start(shouldContinue: () -> Bool, deadline: TimeInterval?) throws {
+        try start(shouldContinue: shouldContinue)
     }
 }
 
@@ -50,6 +55,40 @@ public enum CameraCaptureError: LocalizedError {
             return "Camera startup was cancelled."
         case .firstFrameTimedOut:
             return "The camera started but did not provide a frame."
+        }
+    }
+}
+
+/// The production startup state machine. `deadline` uses the monotonic uptime clock so
+/// authentication budgets cannot be extended by wall-clock changes.
+enum CameraStartupRecovery {
+    static func run(
+        deadline: TimeInterval?,
+        now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        shouldContinue: () -> Bool,
+        stopAndReset: () -> Void,
+        attempt: (_ deadline: TimeInterval?) throws -> Void
+    ) throws {
+        guard shouldContinue(), deadline.map({ now() < $0 }) ?? true else {
+            throw CameraCaptureError.captureCancelled
+        }
+
+        do {
+            try attempt(deadline)
+        } catch CameraCaptureError.firstFrameTimedOut {
+            stopAndReset()
+            guard shouldContinue(), deadline.map({ now() < $0 }) ?? true else {
+                throw CameraCaptureError.captureCancelled
+            }
+            do {
+                try attempt(deadline)
+            } catch {
+                stopAndReset()
+                throw error
+            }
+        } catch {
+            stopAndReset()
+            throw error
         }
     }
 }
@@ -111,6 +150,7 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     private var startedAt = Date.distantFuture
     private var lastConverted = Date.distantPast
     private var latest: (image: CGImage, sequence: Int)?
+    private var activeOutput: AVCaptureVideoDataOutput?
     private var sequence = 0
 
     public init(
@@ -128,74 +168,75 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     }
 
     public func start(shouldContinue: () -> Bool) throws {
+        try start(shouldContinue: shouldContinue, deadline: nil)
+    }
+
+    public func start(shouldContinue: () -> Bool, deadline: TimeInterval?) throws {
         sessionLock.lock()
         defer { sessionLock.unlock() }
-        guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
         if session.isRunning { session.stopRunning() }
         resetSessionTopology()
 
-        var device = try waitForDevice(shouldContinue: shouldContinue)
-        try configure(device)
-        frameLock.withLock {
-            latest = nil
-            startedAt = Date()
-            lastConverted = .distantPast
-        }
-        guard shouldContinue() else {
-            stopRunningLocked()
-            throw CameraCaptureError.captureCancelled
-        }
-        session.startRunning()
-
-        do {
-            try waitForFirstFrame(shouldContinue: shouldContinue)
-        } catch CameraCaptureError.firstFrameTimedOut {
-            // A dock wake can leave the first session object connected but unable to
-            // deliver samples. Rebuild once with a freshly discovered device before
-            // surfacing failure, so the next user action is not required.
-            stopRunningLocked()
-            resetSessionTopology()
-            do {
-                device = try waitForDevice(shouldContinue: shouldContinue)
-                try configure(device)
-                frameLock.withLock {
-                    latest = nil
-                    startedAt = Date()
-                    lastConverted = .distantPast
+        try CameraStartupRecovery.run(
+            deadline: deadline,
+            shouldContinue: shouldContinue,
+            stopAndReset: {
+                self.stopRunningLocked()
+                self.resetSessionTopology()
+            },
+            attempt: { attemptDeadline in
+                guard shouldContinue(), attemptDeadline.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
+                    throw CameraCaptureError.captureCancelled
                 }
-                guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
-                session.startRunning()
-                try waitForFirstFrame(shouldContinue: shouldContinue)
-            } catch {
-                stopRunningLocked()
-                throw error
+                let device = try self.waitForDevice(shouldContinue: shouldContinue, deadline: attemptDeadline)
+                try self.configure(device)
+                guard shouldContinue(), attemptDeadline.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
+                    throw CameraCaptureError.captureCancelled
+                }
+                self.frameLock.withLock {
+                    self.latest = nil
+                    self.startedAt = Date()
+                    self.lastConverted = .distantPast
+                }
+                self.session.startRunning()
+                try self.waitForFirstFrame(shouldContinue: shouldContinue, deadline: attemptDeadline)
             }
-        } catch {
-            stopRunningLocked()
-            throw error
-        }
+        )
     }
 
-    private func waitForDevice(shouldContinue: () -> Bool) throws -> AVCaptureDevice {
+    private func waitForDevice(shouldContinue: () -> Bool, deadline: TimeInterval?) throws -> AVCaptureDevice {
         if let discovered = discoveredDevice() { return discovered }
 
         // Give dock-attached cameras a bounded window to re-enumerate after wake.
-        let deadline = Date().addingTimeInterval(3)
-        while Date() < deadline {
-            guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
-            Thread.sleep(forTimeInterval: 0.15)
+        let retryDeadline = ProcessInfo.processInfo.systemUptime + 3
+        while ProcessInfo.processInfo.systemUptime < retryDeadline {
+            guard shouldContinue(), deadline.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
+                throw CameraCaptureError.captureCancelled
+            }
+            let remaining = min(retryDeadline, deadline ?? retryDeadline) - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw CameraCaptureError.captureCancelled }
+            Thread.sleep(forTimeInterval: min(0.15, remaining))
             if let discovered = discoveredDevice() { return discovered }
         }
-        guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
+        guard shouldContinue(), deadline.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
+            throw CameraCaptureError.captureCancelled
+        }
         throw CameraCaptureError.noCameraDevice
     }
 
-    private func waitForFirstFrame(shouldContinue: () -> Bool) throws {
-        let deadline = Date().addingTimeInterval(firstFrameTimeout)
-        while Date() < deadline {
-            guard shouldContinue() else { throw CameraCaptureError.captureCancelled }
+    private func waitForFirstFrame(shouldContinue: () -> Bool, deadline: TimeInterval?) throws {
+        let frameDeadline = ProcessInfo.processInfo.systemUptime + firstFrameTimeout
+        while ProcessInfo.processInfo.systemUptime < frameDeadline {
+            guard shouldContinue(), deadline.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
+                throw CameraCaptureError.captureCancelled
+            }
             if frameLock.withLock({ latest != nil }) { return }
-            Thread.sleep(forTimeInterval: 0.03)
+            let remaining = min(frameDeadline, deadline ?? frameDeadline) - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw CameraCaptureError.captureCancelled }
+            Thread.sleep(forTimeInterval: min(0.03, remaining))
+        }
+        guard shouldContinue(), deadline.map({ ProcessInfo.processInfo.systemUptime < $0 }) ?? true else {
+            throw CameraCaptureError.captureCancelled
         }
         throw CameraCaptureError.firstFrameTimedOut
     }
@@ -204,6 +245,11 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     /// across sleep, clamshell, or USB reconnects can leave the session "running" without
     /// samples because AVFoundation may retain a stale device connection.
     private func resetSessionTopology() {
+        frameLock.withLock {
+            activeOutput = nil
+            latest = nil
+            startedAt = .distantFuture
+        }
         session.beginConfiguration()
         for case let output as AVCaptureVideoDataOutput in session.outputs {
             output.setSampleBufferDelegate(nil, queue: nil)
@@ -236,6 +282,7 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
         if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
         guard session.canAddOutput(output) else { throw CameraCaptureError.outputCreationFailed }
         session.addOutput(output)
+        frameLock.withLock { activeOutput = output }
     }
 
     public static var availableCameras: [(id: String, name: String, external: Bool)] {
@@ -267,6 +314,7 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
     public func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = Date()
         let wanted = frameLock.withLock { () -> Bool in
+            guard activeOutput === output else { return false }
             let ok = now.timeIntervalSince(startedAt) >= warmup && now.timeIntervalSince(lastConverted) >= minFrameInterval
             if ok { lastConverted = now }
             return ok
@@ -275,6 +323,7 @@ public final class CameraCapture: NSObject, FrameSource, AVCaptureVideoDataOutpu
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         guard let cgImage = ciContext.createCGImage(ciImage, from: ciImage.extent) else { return }
         frameLock.withLock {
+            guard activeOutput === output else { return }
             sequence += 1
             latest = (cgImage, sequence)
         }

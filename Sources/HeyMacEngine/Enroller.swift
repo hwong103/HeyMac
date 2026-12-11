@@ -54,8 +54,13 @@ public final class Enroller {
         defer { sessionLock.unlock() }
 
         do {
-            try frames.start()
+            try frames.start(shouldContinue: shouldContinue)
         } catch {
+            frames.stop()
+            if !shouldContinue() {
+                onProgress(.failed("Enrollment cancelled."))
+                return false
+            }
             onProgress(.failed("Camera unavailable: \(error.localizedDescription)"))
             return false
         }
